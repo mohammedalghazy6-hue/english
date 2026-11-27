@@ -241,6 +241,7 @@ async function initializeItqanFirebase() {
         return;
       }
 
+      let authPhase = "قراءة ملف الحساب";
       try {
         const [token, profileSnapshot] = await Promise.all([
           user.getIdTokenResult(),
@@ -261,6 +262,7 @@ async function initializeItqanFirebase() {
 
         let students = [];
         if (profile.role === "teacher") {
+          authPhase = "تحميل قائمة الطلاب";
           const teacherStudents = await firestoreSdk.getDocs(firestoreSdk.query(
             firestoreSdk.collection(db, "users"),
             firestoreSdk.where("createdBy", "==", user.uid),
@@ -271,15 +273,19 @@ async function initializeItqanFirebase() {
             .filter((student) => student.role === "student");
         }
         if (stateRevision !== authStateRevision || auth.currentUser?.uid !== user.uid) return;
+        authPhase = "تحميل بيانات الصف";
         const classData = await window.ItqanFirebase.loadClassData(user, profile, students);
         if (stateRevision !== authStateRevision || auth.currentUser?.uid !== user.uid) return;
         pendingStudentName = "";
         window.itqanFirebaseAuthError = "";
+        authPhase = "عرض بيانات الحساب";
         window.applyItqanFirebaseIdentity(user, profile, students, classData);
       } catch (error) {
         if (stateRevision !== authStateRevision || auth.currentUser?.uid !== user.uid) return;
-        console.error("تعذر تحميل صلاحيات أو بيانات حساب Firebase:", error);
-        window.itqanFirebaseAuthError = `تعذر تحميل بيانات المنصة: ${window.ItqanFirebase.getErrorMessage(error)}`;
+        console.error(`تعذر تحميل صلاحيات أو بيانات حساب Firebase أثناء ${authPhase}:`, error);
+        const errorLocation = String(error?.stack || "").split("\n").find((line) => line.includes("/js/"))?.trim();
+        const locationSuffix = errorLocation ? ` (${errorLocation})` : "";
+        window.itqanFirebaseAuthError = `تعذر تحميل بيانات المنصة أثناء ${authPhase}: ${window.ItqanFirebase.getErrorMessage(error)}${locationSuffix}`;
         try {
           await authSdk.signOut(auth);
         } catch (signOutError) {
