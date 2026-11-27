@@ -399,14 +399,17 @@ document.addEventListener("submit", (event) => {
     event.preventDefault();
     const client = window.ItqanFirebase;
     const submit = $('button[type="submit"]', event.target);
-    if (!client || !window.itqanFirebaseAuthReady || window.itqanFirebaseAuthError) {
+    if (!client || !window.itqanFirebaseAuthReady) {
       notify(window.itqanFirebaseAuthError || "خدمة تسجيل الدخول غير جاهزة.");
       return;
     }
+    window.itqanFirebaseAuthError = "";
+    const status = $("#login-form [role='status']");
+    if (status) status.textContent = "";
     if (submit) submit.disabled = true;
     const loginRole = state.loginRole;
     const studentName = loginRole === "student" ? $("#login-student-name").value.trim() : "";
-    const studentCode = loginRole === "student" ? $("#login-code").value.trim() : "";
+    const studentCode = loginRole === "student" ? client.normalizeStudentCode($("#login-code").value) : "";
     const rememberStudent = loginRole === "student" && $("#remember-student-login").checked;
     const credentials = loginRole === "teacher"
       ? client.signInTeacher($("#login-email").value.trim(), $("#login-password").value)

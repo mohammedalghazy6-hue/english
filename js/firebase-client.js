@@ -16,6 +16,13 @@ const allowedLevels = new Set(["المستوى الأول", "المستوى ال
 let pendingStudentName = "";
 let authStateRevision = 0;
 
+function normalizeStudentCode(value) {
+  return String(value || "")
+    .trim()
+    .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 0x06f0));
+}
+
 function createStudentCode() {
   let code = "";
   while (code.length < STUDENT_CODE_LENGTH) {
@@ -50,12 +57,13 @@ async function initializeItqanFirebase() {
     const cloudStore = createItqanCloudStore(db, firestoreSdk);
 
     window.ItqanFirebase = {
+      normalizeStudentCode,
       signInTeacher(email, password) {
         return authSdk.signInWithEmailAndPassword(auth, email, password);
       },
       async signInStudent(name, code) {
         const normalizedName = String(name || "").trim().normalize("NFC");
-        const normalizedCode = String(code || "").trim();
+        const normalizedCode = normalizeStudentCode(code);
         if (!normalizedName || !new RegExp(`^\\d{${STUDENT_CODE_LENGTH}}$`).test(normalizedCode)) {
           throw new Error("أدخل اسم الطالب ورمز الدخول كاملًا.");
         }

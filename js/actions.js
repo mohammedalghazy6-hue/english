@@ -50,6 +50,11 @@ document.addEventListener("click", (event) => {
     return;
   }
   if (target.dataset.loginRole) {
+    if (window.itqanFirebaseAuthReady && window.ItqanFirebase) {
+      window.itqanFirebaseAuthError = "";
+      const status = $("#login-form [role='status']");
+      if (status) status.textContent = "";
+    }
     renderLoginFields(target.dataset.loginRole);
     return;
   }

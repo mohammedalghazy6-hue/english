@@ -121,7 +121,7 @@ function renderLogin() {
   $(".main-column").style.marginRight = "0";
   $("#page-title").textContent = "تسجيل الدخول";
   $("#top-name").textContent = "";
-  const loginReady = window.itqanFirebaseAuthReady && !window.itqanFirebaseAuthError;
+  const loginReady = window.itqanFirebaseAuthReady && Boolean(window.ItqanFirebase);
   $("#page-content").innerHTML = `
     <div style="max-width:520px;margin:6vh auto">
       <section class="panel" style="padding:28px">
@@ -149,7 +149,9 @@ function renderLoginFields(role) {
   if (!fields) return;
   fields.innerHTML = role === "teacher"
     ? `<div class="field"><label for="login-email">البريد الإلكتروني</label><input id="login-email" name="email" type="email" autocomplete="username" required></div><div class="field" style="margin-top:12px"><label for="login-password">كلمة المرور</label><input id="login-password" name="password" type="password" autocomplete="current-password" required></div>`
-    : `<div class="field"><label for="login-student-name">اسم الطالب</label><input id="login-student-name" name="name" type="text" autocomplete="name" maxlength="80" required></div><div class="field" style="margin-top:12px"><label for="login-code">رمز الطالب (12 رقمًا)</label><input id="login-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{12}" minlength="12" maxlength="12" placeholder="أدخل الرمز الذي أعطاك المعلم" required></div><label class="help-text" style="display:flex;align-items:center;gap:8px;margin-top:12px"><input id="remember-student-login" type="checkbox"> حفظ الاسم والرمز على هذا الجهاز</label><p class="help-text" style="margin-top:6px">لا تحفظ الرمز على جهاز مشترك؛ يمكن حذف الحساب المحفوظ من قائمة الحسابات السابقة.</p>`;
+    : `<div class="field"><label for="login-student-name">اسم الطالب</label><input id="login-student-name" name="name" type="text" autocomplete="name" maxlength="80" required></div><div class="field" style="margin-top:12px"><label for="login-code">رمز الطالب (12 رقمًا)</label><input id="login-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9٠-٩۰-۹]{12}" minlength="12" maxlength="12" placeholder="أدخل الرمز الذي أعطاك المعلم" required></div><label class="help-text" style="display:flex;align-items:center;gap:8px;margin-top:12px"><input id="remember-student-login" type="checkbox"> حفظ الاسم والرمز على هذا الجهاز</label><p class="help-text" style="margin-top:6px">لا تحفظ الرمز على جهاز مشترك؛ يمكن حذف الحساب المحفوظ من قائمة الحسابات السابقة.</p>`;
+  const submit = $('#login-form button[type="submit"]');
+  if (submit) submit.disabled = !window.itqanFirebaseAuthReady || !window.ItqanFirebase;
 }
 
 function renderNotifications() {
