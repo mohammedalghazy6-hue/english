@@ -271,9 +271,7 @@ async function initializeItqanFirebase() {
       } catch (error) {
         if (stateRevision !== authStateRevision || auth.currentUser?.uid !== user.uid) return;
         console.error("تعذر تحميل صلاحيات أو بيانات حساب Firebase:", error);
-        window.itqanFirebaseAuthError = error?.message === "اسم الطالب أو رمز الدخول غير صحيح."
-          ? error.message
-          : "تعذر تحميل بيانات المنصة من Firestore. تحقق من نشر القواعد والاتصال بقاعدة البيانات.";
+        window.itqanFirebaseAuthError = `تعذر تحميل بيانات المنصة: ${window.ItqanFirebase.getErrorMessage(error)}`;
         try {
           await authSdk.signOut(auth);
         } catch (signOutError) {
