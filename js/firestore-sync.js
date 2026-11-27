@@ -451,13 +451,20 @@ export function createItqanCloudStore(db, firestoreSdk) {
         const legacy = getLegacyState();
         if (legacy) {
           setSyncStatus("syncing", "جارٍ نقل البيانات المحلية الحالية إلى Firestore…");
-          await writePayloadRecord(
-            storageRef(ownerId, "configuration", "migration"),
-            { version: 1, complete: false },
-            { kind: "migration" },
-          );
-          await persistClassData(ownerId, "teacher", { ...legacy, students });
-          return loadClassData(user, profile, students);
+          try {
+            await writePayloadRecord(
+              storageRef(ownerId, "configuration", "migration"),
+              { version: 1, complete: false },
+              { kind: "migration" },
+            );
+            await persistClassData(ownerId, "teacher", { ...legacy, students });
+            return loadClassData(user, profile, students);
+          } catch (error) {
+            console.error("تعذر ترحيل البيانات المحلية إلى Firestore؛ سيُفتح الحساب باستخدام النسخة المحلية:", error);
+            window.itqanSkipNextCloudSave = true;
+            window.itqanPendingMigrationError = "تم فتح المنصة ببيانات هذا الجهاز، لكن تعذرت مزامنتها مع Firestore. لا تعتبر التغييرات محفوظة سحابيًا حتى إصلاح الصلاحيات.";
+            return legacy;
+          }
         }
       }
     }

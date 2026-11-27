@@ -565,22 +565,26 @@ const save = () => {
     notify("تعذر الحفظ محليًا. جرّب ملفًا أصغر أو امسح بعض البيانات.");
   }
   if (window.itqanClassDataReady && state.authenticated && window.ItqanFirebase) {
-    cloudSaveScheduled = true;
-    const saveOwnerId = window.itqanClassOwnerId;
-    const saveRole = state.role;
-    const saveSessionGeneration = window.itqanSessionGeneration;
-    window.ItqanFirebase.saveClassData(saveOwnerId, saveRole, state).catch((error) => {
-      if (saveSessionGeneration !== window.itqanSessionGeneration || !window.itqanClassDataReady || !state.authenticated) return;
-      console.error("تعذرت مزامنة بيانات المنصة مع Firestore:", error);
-      if (saveOwnerId !== window.itqanClassOwnerId || saveRole !== state.role) return;
-      window.itqanCloudSyncStatus = "error";
-      window.itqanCloudSyncMessage = "تعذرت مزامنة البيانات مع Firestore. تحقق من الاتصال وقواعد قاعدة البيانات.";
-      window.refreshItqanCloudStatusNotice?.();
-      if (!window.itqanCloudSyncErrorNotified) {
-        window.itqanCloudSyncErrorNotified = true;
-        notify(window.itqanCloudSyncMessage);
-      }
-    });
+    if (window.itqanSkipNextCloudSave) {
+      window.itqanSkipNextCloudSave = false;
+    } else {
+      cloudSaveScheduled = true;
+      const saveOwnerId = window.itqanClassOwnerId;
+      const saveRole = state.role;
+      const saveSessionGeneration = window.itqanSessionGeneration;
+      window.ItqanFirebase.saveClassData(saveOwnerId, saveRole, state).catch((error) => {
+        if (saveSessionGeneration !== window.itqanSessionGeneration || !window.itqanClassDataReady || !state.authenticated) return;
+        console.error("تعذرت مزامنة بيانات المنصة مع Firestore:", error);
+        if (saveOwnerId !== window.itqanClassOwnerId || saveRole !== state.role) return;
+        window.itqanCloudSyncStatus = "error";
+        window.itqanCloudSyncMessage = "تعذرت مزامنة البيانات مع Firestore. تحقق من الاتصال وقواعد قاعدة البيانات.";
+        window.refreshItqanCloudStatusNotice?.();
+        if (!window.itqanCloudSyncErrorNotified) {
+          window.itqanCloudSyncErrorNotified = true;
+          notify(window.itqanCloudSyncMessage);
+        }
+      });
+    }
   }
   return localSaved || cloudSaveScheduled;
 };
@@ -706,6 +710,13 @@ window.applyItqanFirebaseIdentity = (user, profile = {}, students = [], cloudDat
   window.itqanFirebaseAuthReady = true;
   save();
   render();
+  if (window.itqanPendingMigrationError) {
+    window.itqanCloudSyncStatus = "error";
+    window.itqanCloudSyncMessage = window.itqanPendingMigrationError;
+    window.itqanPendingMigrationError = "";
+    window.refreshItqanCloudStatusNotice?.();
+    notify(window.itqanCloudSyncMessage);
+  }
 };
 
 function notify(message) {
