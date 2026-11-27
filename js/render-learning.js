@@ -26,7 +26,7 @@ function pageHeading(title, description, action = "") {
 }
 
 function demoNote() {
-  return `<div class="demo-note"><strong>تنبيه التخزين:</strong> تسجيل الدخول وصلاحيات الحسابات في Firebase، لكن محتوى الدروس والواجبات والدرجات ما زال يُحفظ محليًا على هذا الجهاز ولا تتم مزامنته أو حمايته بقواعد Firestore.</div>`;
+  return `<div class="demo-note" role="status">${cloudStorageNoticeContent()}</div>`;
 }
 
 function getTaskStatus(task) {

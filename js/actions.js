@@ -717,6 +717,7 @@ document.addEventListener("click", (event) => {
       save(); render();
       break;
     case "new-student": newStudentModal(); break;
+    case "edit-student": editStudentModal(id); break;
     case "new-question": editQuestionModal(); break;
     case "edit-question": editQuestionModal(state.questions.find((item) => item.id === id)); break;
     case "duplicate-question": {
@@ -849,17 +850,17 @@ document.addEventListener("click", (event) => {
       break;
     }
     case "print-report": window.print(); break;
-    case "edit-student-code": changeStudentCode(id); break;
     case "delete-student": deleteStudent(id); break;
     case "copy-student-code": {
       const input = $("#student-access-code");
-      if (!input) break;
+      const code = target.dataset.code || input?.value;
+      if (!code) break;
       if (!navigator.clipboard?.writeText) {
-        input.select();
-        notify("حدد الرمز وانسخه يدويًا.");
+        if (input) input.select();
+        notify(input ? "حدد الرمز وانسخه يدويًا." : "حدد الرمز الظاهر في الجدول وانسخه يدويًا.");
         break;
       }
-      navigator.clipboard.writeText(input.value)
+      navigator.clipboard.writeText(code)
         .then(() => notify("تم نسخ رمز الطالب."))
         .catch((error) => {
           console.error("تعذر نسخ رمز الطالب:", error);

@@ -327,11 +327,11 @@ function solveTaskModal(task, kind) {
 }
 
 function newStudentModal() {
-  openModal("إضافة طالب", `<form><div class="form-grid">
-    <div class="field"><label>اسم الطالب</label><input name="name" required maxlength="80"></div>
-    <div class="field"><label>المرحلة</label><select name="stage"><option>المرحلة الابتدائية</option><option>المرحلة المتوسطة</option><option>المرحلة الثانوية</option></select></div>
-    <div class="field"><label>المستوى</label><select name="level"><option>المستوى الأول</option><option>المستوى الثاني</option><option>المستوى الثالث</option><option>المستوى الرابع</option></select></div>
-    </div><p class="help-text" style="margin-top:10px">سيُنشأ حساب مصادقة للطالب ورمز من 8 أرقام. سيظهر الرمز مرة واحدة فقط؛ أعطه للطالب واحفظه بأمان.</p><div class="form-actions"><button class="button" type="submit">إضافة الطالب</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, (formData, form) => {
+  openModal("إضافة طالب/ة", `<form><div class="form-grid">
+    <div class="field"><label for="new-student-name">اسم الطالب/ة</label><input id="new-student-name" name="name" required maxlength="80" autocomplete="off"></div>
+    <div class="field"><label for="new-student-stage">المرحلة</label><select id="new-student-stage" name="stage"><option>المرحلة الابتدائية</option><option>المرحلة المتوسطة</option><option>المرحلة الثانوية</option></select></div>
+    <div class="field"><label for="new-student-level">المستوى</label><select id="new-student-level" name="level"><option>المستوى الأول</option><option>المستوى الثاني</option><option>المستوى الثالث</option><option>المستوى الرابع</option></select></div>
+    </div><p class="help-text" style="margin-top:10px">سيُنشأ رمز دخول من 12 رقمًا ويُحفظ في جدول الطلاب ليتمكن المعلم من عرضه لاحقًا.</p><div class="form-actions"><button class="button" type="submit">إضافة الطالب/ة</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, (formData, form) => {
     const submit = $('button[type="submit"]', form);
     if (submit) submit.disabled = true;
     window.ItqanFirebase.createStudent({
@@ -349,6 +349,47 @@ function newStudentModal() {
         showStudentAccessCode(student.name, code);
       })
       .catch((error) => {
+        console.error("تعذرت إضافة حساب الطالب:", error);
+        notify(window.ItqanFirebase.getErrorMessage(error));
+        if (submit?.isConnected) submit.disabled = false;
+      });
+  });
+}
+
+function editStudentModal(id) {
+  const student = state.students.find((item) => item.id === id);
+  if (!student) return;
+  const stages = ["المرحلة الابتدائية", "المرحلة المتوسطة", "المرحلة الثانوية"];
+  const levels = ["المستوى الأول", "المستوى الثاني", "المستوى الثالث", "المستوى الرابع"];
+  const options = (values, selected) => values.map((value) => `<option ${value === selected ? "selected" : ""}>${escapeHTML(value)}</option>`).join("");
+  openModal("تعديل بيانات الطالب/ة", `<form><div class="form-grid">
+    <div class="field full"><label for="edit-student-name">الاسم</label><input id="edit-student-name" name="name" value="${escapeHTML(student.name)}" required maxlength="80"></div>
+    <div class="field"><label for="edit-student-stage">المرحلة</label><select id="edit-student-stage" name="stage">${options(stages, student.stage)}</select></div>
+    <div class="field"><label for="edit-student-level">المستوى</label><select id="edit-student-level" name="level">${options(levels, student.level)}</select></div>
+    <div class="field"><label for="edit-student-can-print">طباعة الشهادة</label><select id="edit-student-can-print" name="canPrint"><option value="true" ${student.canPrint ? "selected" : ""}>مسموح</option><option value="false" ${!student.canPrint ? "selected" : ""}>غير مسموح</option></select></div>
+    </div><div class="form-actions"><button class="button" type="submit">حفظ التعديلات</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, (formData, form) => {
+    const name = String(formData.get("name") || "").trim();
+    const updates = {
+      name,
+      stage: String(formData.get("stage") || ""),
+      level: String(formData.get("level") || ""),
+      canPrint: formData.get("canPrint") === "true",
+    };
+    if (!name) {
+      notify("أدخل اسم الطالب/ة.");
+      return;
+    }
+    const submit = $('button[type="submit"]', form);
+    if (submit) submit.disabled = true;
+    window.ItqanFirebase.updateStudentProfile(id, updates)
+      .then(() => {
+        Object.assign(student, updates);
+        save();
+        closeModal();
+        render();
+        notify("تم تحديث بيانات الطالب/ة.");
+      })
+      .catch((error) => {
         notify(window.ItqanFirebase.getErrorMessage(error));
         if (submit?.isConnected) submit.disabled = false;
       });
@@ -357,22 +398,13 @@ function newStudentModal() {
 
 function showStudentAccessCode(name, code) {
   openModal("رمز دخول الطالب", `<div class="field"><label for="student-access-code">رمز ${escapeHTML(name)}</label><input id="student-access-code" value="${escapeHTML(code)}" readonly dir="ltr" inputmode="numeric"></div>
-    <p class="help-text">أعطِ الرمز للطالب الآن؛ لا يُحفظ الرمز ولا يمكن عرضه مرة أخرى. يمكنك إصدار رمز بديل عند الحاجة.</p>
+    <p class="help-text">أعطِ الرمز للطالب. سيبقى ظاهرًا في جدول الطلاب في لوحة المعلم.</p>
     <div class="form-actions"><button class="button secondary" type="button" data-action="copy-student-code">نسخ الرمز</button><button class="button" type="button" data-action="close-modal">تم</button></div>`);
-}
-
-function changeStudentCode(id) {
-  const student = state.students.find((item) => item.id === id);
-  if (!student) return;
-  if (!window.confirm(`إصدار رمز جديد للطالب ${student.name}؟ سيُلغى الرمز الحالي.`)) return;
-  window.ItqanFirebase.changeStudentCode(id)
-    .then(({ code }) => showStudentAccessCode(student.name, code))
-    .catch((error) => notify(window.ItqanFirebase.getErrorMessage(error)));
 }
 
 function deleteStudent(id) {
   const student = state.students.find((item) => item.id === id);
-  if (!student || !window.confirm(`حذف حساب الطالب ${student.name}؟`)) return;
+  if (!student || !window.confirm(`حذف ملف الطالب ${student.name} من المنصة؟ لن يتمكن من الوصول إلى بيانات الصف بعد الحذف. لا يمكن حذف سجل Firebase Authentication دون خادم إداري.`)) return;
   window.ItqanFirebase.deleteStudent(id)
     .then(() => {
       state.students = state.students.filter((item) => item.id !== id);

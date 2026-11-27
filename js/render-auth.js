@@ -10,7 +10,7 @@ function getSavedStudentLogins() {
       && typeof account.name === "string"
       && account.name.trim()
       && typeof account.code === "string"
-      && /^\d{8}$/.test(account.code));
+      && /^\d{12}$/.test(account.code));
   } catch (error) {
     console.error("تعذر قراءة حسابات الطلاب المحفوظة:", error);
     return [];
@@ -78,7 +78,7 @@ function deleteSavedStudentAccount(index) {
 
 function renderPage() {
   if (!window.itqanFirebaseAuthReady) {
-    $("#page-content").innerHTML = `<section class="panel" style="max-width:520px;margin:12vh auto;padding:28px;text-align:center" role="status">جارٍ الاتصال بخدمة تسجيل الدخول…</section>`;
+    renderLogin();
     return;
   }
   if (!state.authenticated) {
@@ -121,17 +121,18 @@ function renderLogin() {
   $(".main-column").style.marginRight = "0";
   $("#page-title").textContent = "تسجيل الدخول";
   $("#top-name").textContent = "";
+  const loginReady = window.itqanFirebaseAuthReady && !window.itqanFirebaseAuthError;
   $("#page-content").innerHTML = `
     <div style="max-width:520px;margin:6vh auto">
       <section class="panel" style="padding:28px">
         <div style="text-align:center;margin-bottom:20px"><img src="assets/شعار.png" alt="" style="width:60px"><h1 style="margin:8px 0;font-size:23px">مرحبًا بك في منصة إتقان</h1><p class="help-text">اختر طريقة الدخول المناسبة لحسابك.</p></div>
         <div class="role-switcher" style="margin:0 0 16px"><button class="role-option active" data-login-role="student" aria-pressed="true">طالب</button><button class="role-option" data-login-role="teacher" aria-pressed="false">معلم</button></div>
-        <form id="login-form"><div id="login-fields"></div><div class="form-actions"><button class="button" type="submit" ${window.itqanFirebaseAuthError ? "disabled" : ""}>تسجيل الدخول</button></div>
+        <form id="login-form"><div id="login-fields"></div><div class="form-actions"><button class="button" type="submit" ${loginReady ? "" : "disabled"}>تسجيل الدخول</button></div>
           <div id="saved-student-account-controls" style="margin-top:14px">
             <button class="button secondary" type="button" data-action="toggle-saved-student-accounts" aria-expanded="false">تسجيل بحساب سابق</button>
             <section id="saved-student-account-list" class="panel" aria-label="الحسابات المحفوظة" hidden style="margin-top:10px;padding:12px"></section>
           </div>
-          <p class="help-text" role="status" aria-live="polite">${escapeHTML(window.itqanFirebaseAuthError || "")}</p></form>
+          <p class="help-text" role="status" aria-live="polite">${escapeHTML(window.itqanFirebaseAuthError || (loginReady ? "" : "جارٍ تجهيز تسجيل الدخول أو استعادة الجلسة…"))}</p></form>
       </section>
     </div>`;
   renderLoginFields("student");
@@ -146,9 +147,10 @@ function renderLoginFields(role) {
   });
   const fields = $("#login-fields");
   if (!fields) return;
+  const fieldsDisabled = !window.itqanFirebaseAuthReady || Boolean(window.itqanFirebaseAuthError);
   fields.innerHTML = role === "teacher"
-    ? `<div class="field"><label for="login-email">البريد الإلكتروني</label><input id="login-email" name="email" type="email" autocomplete="username" required></div><div class="field" style="margin-top:12px"><label for="login-password">كلمة المرور</label><input id="login-password" name="password" type="password" autocomplete="current-password" required></div>`
-    : `<div class="field"><label for="login-student-name">اسم الطالب</label><input id="login-student-name" name="name" type="text" autocomplete="name" maxlength="80" required></div><div class="field" style="margin-top:12px"><label for="login-code">رمز الطالب (8 أرقام)</label><input id="login-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" minlength="8" maxlength="8" placeholder="أدخل الرمز الذي أعطاك المعلم" required></div><label class="help-text" style="display:flex;align-items:center;gap:8px;margin-top:12px"><input id="remember-student-login" type="checkbox"> حفظ الاسم والرمز على هذا الجهاز</label><p class="help-text" style="margin-top:6px">لا تحفظ الرمز على جهاز مشترك؛ يمكن حذف الحساب المحفوظ من قائمة الحسابات السابقة.</p>`;
+    ? `<div class="field"><label for="login-email">البريد الإلكتروني</label><input id="login-email" name="email" type="email" autocomplete="username" required ${fieldsDisabled ? "disabled" : ""}></div><div class="field" style="margin-top:12px"><label for="login-password">كلمة المرور</label><input id="login-password" name="password" type="password" autocomplete="current-password" required ${fieldsDisabled ? "disabled" : ""}></div>`
+    : `<div class="field"><label for="login-student-name">اسم الطالب</label><input id="login-student-name" name="name" type="text" autocomplete="name" maxlength="80" required ${fieldsDisabled ? "disabled" : ""}></div><div class="field" style="margin-top:12px"><label for="login-code">رمز الطالب (12 رقمًا)</label><input id="login-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{12}" minlength="12" maxlength="12" placeholder="أدخل الرمز الذي أعطاك المعلم" required ${fieldsDisabled ? "disabled" : ""}></div><label class="help-text" style="display:flex;align-items:center;gap:8px;margin-top:12px"><input id="remember-student-login" type="checkbox" ${fieldsDisabled ? "disabled" : ""}> حفظ الاسم والرمز على هذا الجهاز</label><p class="help-text" style="margin-top:6px">لا تحفظ الرمز على جهاز مشترك؛ يمكن حذف الحساب المحفوظ من قائمة الحسابات السابقة.</p>`;
 }
 
 function renderNotifications() {
