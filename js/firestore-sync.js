@@ -555,8 +555,8 @@ export function createItqanCloudStore(db, firestoreSdk) {
       });
     } else {
       const [gradeSnapshot, workSnapshot] = await Promise.all([
-        getDoc(storageRef(ownerId, "grades", user.uid)),
-        getDoc(storageRef(ownerId, "studentWork", user.uid)),
+withFirestoreReadContext(`درجة الطالب classrooms/${ownerId}/grades/${user.uid}`, () => getDoc(storageRef(ownerId, "grades", user.uid)))
+        withFirestoreReadContext(`أعمال الطالب classrooms/${ownerId}/studentWork/${user.uid}`, () => getDoc(storageRef(ownerId, "studentWork", user.uid)))
       ]);
       if (gradeSnapshot.exists()) {
         result.scores[user.uid] = (await readPayloadRecord(gradeSnapshot)).scores || [];
