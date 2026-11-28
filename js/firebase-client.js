@@ -1,4 +1,4 @@
-import { createItqanCloudStore } from "./firestore-sync.js";
+import { createItqanCloudStore, withFirestoreReadContext } from "./firestore-sync.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB3-5pJCeeg88zj4NXvB3sLZQ17p4GRdag",
@@ -161,7 +161,9 @@ async function initializeItqanFirebase() {
           "auth/weak-password": "كلمة المرور ضعيفة. استخدم 8 أحرف أو أرقام على الأقل.",
           "auth/unauthorized-domain": "أضف نطاق الموقع إلى النطاقات المسموح بها في Firebase Authentication.",
           "auth/network-request-failed": "تعذر الاتصال بخدمات Firebase. تحقق من اتصال الإنترنت.",
-          "permission-denied": "رفضت قواعد Firestore العملية. تحقق من نشر القواعد المحدّثة وصلاحية المعلم.",
+          "permission-denied": error?.firestoreOperation
+            ? `رفضت قواعد Firestore العملية: ${error.firestoreOperation}.`
+            : "رفضت قواعد Firestore العملية. تحقق من نشر القواعد وصلاحية الحساب.",
           "unavailable": "تعذر الاتصال بالخدمة. تحقق من اتصال الإنترنت.",
         };
         return messages[code] || error?.message || "حدث خطأ. حاول مرة أخرى.";
@@ -194,11 +196,11 @@ async function initializeItqanFirebase() {
         let studentsPromise = Promise.resolve([]);
         if (profile.role === "teacher") {
           authPhase = "تحميل قائمة الطلاب";
-          studentsPromise = firestoreSdk.getDocs(firestoreSdk.query(
+          studentsPromise = withFirestoreReadContext("قائمة الطلاب", () => firestoreSdk.getDocs(firestoreSdk.query(
             firestoreSdk.collection(db, "users"),
             firestoreSdk.where("createdBy", "==", user.uid),
             firestoreSdk.where("role", "==", "student"),
-          )).then((teacherStudents) => teacherStudents.docs
+          ))).then((teacherStudents) => teacherStudents.docs
               .map((snapshot) => ({ id: snapshot.id, ...snapshot.data() }))
               .filter((student) => student.role === "student"));
         }

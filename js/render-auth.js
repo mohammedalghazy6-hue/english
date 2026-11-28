@@ -67,7 +67,7 @@ function renderLoginFields(role) {
   if (!fields) return;
   fields.innerHTML = role === "teacher"
     ? `<div class="field"><label for="login-email">البريد الإلكتروني</label><input id="login-email" name="email" type="email" autocomplete="username" required></div><div class="field" style="margin-top:12px"><label for="login-password">كلمة المرور</label><input id="login-password" name="password" type="password" autocomplete="current-password" required></div>`
-    : `<div class="field"><label for="login-email">البريد الإلكتروني</label><input id="login-email" name="email" type="email" autocomplete="username" required></div><div class="field" style="margin-top:12px"><label for="login-password">كلمة المرور</label><input id="login-password" name="password" type="password" autocomplete="current-password" required></div><button class="text-link" type="button" data-action="send-student-password-reset" style="margin-top:10px">نسيت كلمة المرور؟ أرسل رابط الاستعادة إلى البريد</button>`;
+    : `<div class="field"><label for="login-email">البريد الإلكتروني</label><input id="login-email" name="email" type="email" autocomplete="username" required></div><div class="field" style="margin-top:12px"><label for="login-password">كلمة المرور</label><input id="login-password" name="password" type="password" autocomplete="current-password" required></div><button class="text-link" type="button" data-action="send-student-password-reset" style="margin-top:10px">نسيت كلمة المرور؟ أرسل رابط الاستعادة إلى البريد</button><small class="help-text">لن يصل رابط الاستعادة إذا كان البريد اصطناعيًا.</small>`;
   const submit = $('#login-form button[type="submit"]');
   if (submit) submit.disabled = !window.itqanFirebaseAuthReady || !window.ItqanFirebase;
 }

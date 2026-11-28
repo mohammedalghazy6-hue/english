@@ -261,7 +261,7 @@ function renderSettings() {
         <button class="button" data-action="new-student">＋ إضافة طالب/ة</button>
       </div>
       <p class="help-text">يتطلب إنشاء دخول الطالب تفعيل البريد الإلكتروني/كلمة المرور في Firebase Authentication؛ تفعيل Anonymous وحده لا يكفي.</p>
-      <p class="help-text">أدخل بريدًا حقيقيًا للطالب وكلمة مرور أولية عند إنشاء الحساب. كلمة المرور لا تُحفظ في Firestore؛ استعادتها لاحقًا تكون عبر البريد الإلكتروني.</p>
+      <p class="help-text">يمكن استخدام بريد اصطناعي فريد لتسجيل الدخول، لكن استعادة كلمة المرور لن تعمل إلا عبر بريد حقيقي. كلمة المرور لا تُحفظ في Firestore.</p>
       <p class="help-text">حذف ملف الطالب يوقف وصوله إلى بيانات المنصة، لكن سجل تسجيل الدخول يبقى في Firebase Authentication لعدم توفر حذف إداري ضمن الخطة المجانية.</p>
       <div class="report-table-wrap student-credentials-wrap"><table class="report-table student-credentials-table">
         <thead><tr><th scope="col">اسم الطالب/ة</th><th scope="col">المرحلة</th><th scope="col">المستوى</th><th scope="col">الإجراءات</th></tr></thead>

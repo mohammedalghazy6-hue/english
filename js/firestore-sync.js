@@ -2,6 +2,18 @@ const CLOUD_CHUNK_BYTES = 384 * 1024;
 const CLOUD_RECORD_CONCURRENCY = 8;
 const HIDDEN_CONTENT_DATE = new Date("9999-12-31T23:59:59.999Z");
 
+export async function withFirestoreReadContext(operation, read) {
+  try {
+    return await read();
+  } catch (error) {
+    if (error?.code !== "permission-denied") throw error;
+    const contextualError = new Error(`رفضت قواعد Firestore قراءة ${operation}.`);
+    contextualError.code = error.code;
+    contextualError.firestoreOperation = operation;
+    throw contextualError;
+  }
+}
+
 function classRecordId(kind, id) {
   return `${kind}_${encodeURIComponent(String(id))}`;
 }
@@ -118,7 +130,10 @@ export function createItqanCloudStore(db, firestoreSdk) {
       throw new Error(`بيانات Firestore غير مكتملة في ${snapshot.ref.path}.`);
     }
     const revisionRef = doc(collection(snapshot.ref, "payloads"), metadata.revision);
-    const chunkSnapshot = await getDocs(collection(revisionRef, "chunks"));
+    const chunkSnapshot = await withFirestoreReadContext(
+      "أجزاء سجل الصف",
+      () => getDocs(collection(revisionRef, "chunks")),
+    );
     const chunks = chunkSnapshot.docs.sort((left, right) => left.id.localeCompare(right.id));
     if (chunks.length !== metadata.chunkCount) {
       throw new Error(`تعذر تحميل جميع أجزاء البيانات من ${snapshot.ref.path}.`);
@@ -382,7 +397,10 @@ export function createItqanCloudStore(db, firestoreSdk) {
       const recordsQuery = options.studentOnly
         ? query(recordsRef, where("publishAt", "<=", Timestamp.fromMillis(Date.now() - 60_000)))
         : recordsRef;
-      documents = (await getDocs(recordsQuery)).docs;
+      documents = (await withFirestoreReadContext(
+        "سجلات الصف",
+        () => getDocs(recordsQuery),
+      )).docs;
     }
     if (!Array.isArray(documents)) {
       throw new Error(`تعذر قراءة سجلات Firestore في classrooms/${ownerId}/${collectionName}.`);
@@ -422,12 +440,38 @@ export function createItqanCloudStore(db, firestoreSdk) {
     knownRecordIds.clear();
 
     const [contentRecords, publicConfigRef, teacherConfigRef, migrationRef, gradeDocs, workDocs] = await Promise.all([
-      loadRecordCollection(ownerId, "content", { studentOnly: profile.role === "student" }),
-      getDoc(storageRef(ownerId, "configuration", "public")),
-      profile.role === "teacher" ? getDoc(storageRef(ownerId, "configuration", "teacher")) : Promise.resolve(null),
-      profile.role === "teacher" ? getDoc(storageRef(ownerId, "configuration", "migration")) : Promise.resolve(null),
-      profile.role === "teacher" ? getDocs(collection(db, "classrooms", ownerId, "grades")) : Promise.resolve(null),
-      profile.role === "teacher" ? getDocs(collection(db, "classrooms", ownerId, "studentWork")) : Promise.resolve(null),
+      withFirestoreReadContext(
+        "محتوى الصف",
+        () => loadRecordCollection(ownerId, "content", { studentOnly: profile.role === "student" }),
+      ),
+      withFirestoreReadContext(
+        "الإعدادات العامة للصف",
+        () => getDoc(storageRef(ownerId, "configuration", "public")),
+      ),
+      profile.role === "teacher"
+        ? withFirestoreReadContext(
+          "إعدادات المعلم",
+          () => getDoc(storageRef(ownerId, "configuration", "teacher")),
+        )
+        : Promise.resolve(null),
+      profile.role === "teacher"
+        ? withFirestoreReadContext(
+          "بيانات ترحيل الصف",
+          () => getDoc(storageRef(ownerId, "configuration", "migration")),
+        )
+        : Promise.resolve(null),
+      profile.role === "teacher"
+        ? withFirestoreReadContext(
+          "درجات الطلاب",
+          () => getDocs(collection(db, "classrooms", ownerId, "grades")),
+        )
+        : Promise.resolve(null),
+      profile.role === "teacher"
+        ? withFirestoreReadContext(
+          "أعمال الطلاب",
+          () => getDocs(collection(db, "classrooms", ownerId, "studentWork")),
+        )
+        : Promise.resolve(null),
     ]);
 
     const students = await studentsResult;

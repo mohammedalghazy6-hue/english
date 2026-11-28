@@ -330,11 +330,11 @@ function newStudentModal() {
   openModal("إضافة طالب/ة", `<form><div class="form-grid">
     <div class="field"><label for="new-student-first-name">الاسم الأول</label><input id="new-student-first-name" name="firstName" required maxlength="40" autocomplete="given-name"></div>
     <div class="field"><label for="new-student-last-name">اسم العائلة</label><input id="new-student-last-name" name="lastName" required maxlength="39" autocomplete="family-name"></div>
-    <div class="field"><label for="new-student-email">البريد الإلكتروني للطالب</label><input id="new-student-email" name="email" type="email" required autocomplete="email"></div>
+    <div class="field"><label for="new-student-email">البريد الإلكتروني للطالب</label><input id="new-student-email" name="email" type="email" required autocomplete="email"><small class="help-text">يمكن استخدام بريد اصطناعي فريد لتسجيل الدخول. أعطِ الطالب البريد نفسه؛ البريد الاصطناعي لا يستقبل رسائل.</small></div>
     <div class="field"><label for="new-student-password">كلمة المرور الأولية</label><input id="new-student-password" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"><small class="help-text">8 أحرف أو أرقام على الأقل. لا تُحفظ كلمة المرور في ملف الطالب.</small></div>
     <div class="field"><label for="new-student-stage">المرحلة</label><select id="new-student-stage" name="stage"><option>المرحلة الابتدائية</option><option>المرحلة المتوسطة</option><option>المرحلة الثانوية</option></select></div>
     <div class="field"><label for="new-student-level">المستوى</label><select id="new-student-level" name="level"><option>المستوى الأول</option><option>المستوى الثاني</option><option>المستوى الثالث</option><option>المستوى الرابع</option></select></div>
-    </div><p class="help-text" style="margin-top:10px">سيُنشأ حساب Firebase Authentication بالبريد وكلمة المرور المحددين. استعادة كلمة المرور لاحقًا تكون عبر البريد الإلكتروني.</p><div class="form-actions"><button class="button" type="submit">إضافة الطالب/ة</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, (formData, form) => {
+    </div><p class="help-text" style="margin-top:10px">سيُنشأ حساب Firebase Authentication بالبريد وكلمة المرور المحددين. استعادة كلمة المرور بالبريد تعمل فقط إذا كان البريد حقيقيًا ويمكنه استقبال الرسائل.</p><div class="form-actions"><button class="button" type="submit">إضافة الطالب/ة</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, (formData, form) => {
     const submit = $('button[type="submit"]', form);
     if (submit) submit.disabled = true;
     window.ItqanFirebase.createStudent({
