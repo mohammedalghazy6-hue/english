@@ -6,7 +6,7 @@ export async function withFirestoreReadContext(operation, read) {
   try {
     return await read();
   } catch (error) {
-    if (error?.code !== "permission-denied") throw error;
+    if (error?.code !== "permission-denied" || error.firestoreOperation) throw error;
     const contextualError = new Error(`رفضت قواعد Firestore قراءة ${operation}.`);
     contextualError.code = error.code;
     contextualError.firestoreOperation = operation;
@@ -131,7 +131,7 @@ export function createItqanCloudStore(db, firestoreSdk) {
     }
     const revisionRef = doc(collection(snapshot.ref, "payloads"), metadata.revision);
     const chunkSnapshot = await withFirestoreReadContext(
-      "أجزاء سجل الصف",
+      `أجزاء السجل ${snapshot.ref.path}/payloads/${metadata.revision}/chunks`,
       () => getDocs(collection(revisionRef, "chunks")),
     );
     const chunks = chunkSnapshot.docs.sort((left, right) => left.id.localeCompare(right.id));
@@ -398,7 +398,7 @@ export function createItqanCloudStore(db, firestoreSdk) {
         ? query(recordsRef, where("publishAt", "<=", Timestamp.fromMillis(Date.now() - 60_000)))
         : recordsRef;
       documents = (await withFirestoreReadContext(
-        "سجلات الصف",
+        `سجلات classrooms/${ownerId}/${collectionName}`,
         () => getDocs(recordsQuery),
       )).docs;
     }
