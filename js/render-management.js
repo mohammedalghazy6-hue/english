@@ -197,7 +197,7 @@ function renderReports() {
   }).join("");
   return `${demoNote()}${pageHeading("التقارير والشهادات", state.role === "teacher" ? "أدر درجات الطلاب وبيانات تقاريرهم." : "تابع درجاتك واطبع شهادة الاجتياز عند إتاحتها.", state.role === "teacher" ? `<button class="button secondary" data-action="new-student">＋ إضافة طالب</button>` : "")}
     ${state.role === "teacher" ? `<section class="panel" style="margin-bottom:16px"><div class="form-grid">${studentOptions}${metadata}<div class="field"><label>السماح بطباعة الشهادة</label><select data-student-field="canPrint"><option value="true" ${student.canPrint ? "selected" : ""}>مسموح</option><option value="false" ${!student.canPrint ? "selected" : ""}>غير مسموح</option></select></div></div>
-      <p class="help-text">يمكن للمعلم الرجوع إلى رمز الطالب من جدول إدارة الطلاب في الإعدادات.</p>
+      <p class="help-text">يستخدم الطالب بريده الإلكتروني وكلمة المرور المسجلين للدخول.</p>
       <div class="student-list" style="margin-top:14px">${state.students.map((item) => `<div class="student-row"><div>${avatarMarkup(item)}<div><strong>${escapeHTML(item.name)}</strong><span>${escapeHTML(item.stage)} · ${escapeHTML(item.level)}</span></div></div><div class="card-actions"><button class="button small danger" data-action="delete-student" data-id="${escapeHTML(item.id)}">حذف الطالب</button></div></div>`).join("")}</div>
     </section>` : ""}
     <div class="certificate-heading" style="display:none"><img src="assets/شعار.png" alt="شعار منصة إتقان"><h1>منصة إتقان</h1><p>شهادة اجتياز</p><p>الأستاذ محمد مجيب الله رحيم الله أميرعلي الغازي</p><p>اسم الطالب: ${escapeHTML(student?.name || "")} · ${escapeHTML(student?.stage || "")} · ${escapeHTML(student?.level || "")}</p></div>
@@ -250,7 +250,6 @@ function renderSettings() {
   const students = state.students.map((student) => `
     <tr>
       <th scope="row">${escapeHTML(student.name)}</th>
-      <td dir="ltr"><code>${escapeHTML(student.accessCode || "غير محفوظ")}</code>${student.accessCode ? ` <button class="button small secondary" data-action="copy-student-code" data-code="${escapeHTML(student.accessCode)}">نسخ</button>` : ""}</td>
       <td>${escapeHTML(student.stage || "")}</td>
       <td>${escapeHTML(student.level || "")}</td>
       <td><div class="card-actions"><button class="button small secondary" data-action="edit-student" data-id="${escapeHTML(student.id)}">تعديل</button><button class="button small danger" data-action="delete-student" data-id="${escapeHTML(student.id)}">حذف</button></div></td>
@@ -262,11 +261,11 @@ function renderSettings() {
         <button class="button" data-action="new-student">＋ إضافة طالب/ة</button>
       </div>
       <p class="help-text">يتطلب إنشاء دخول الطالب تفعيل البريد الإلكتروني/كلمة المرور في Firebase Authentication؛ تفعيل Anonymous وحده لا يكفي.</p>
-      <p class="help-text">يُحفظ رمز الدخول في ملف الطالب ليظهر في هذا الجدول. شاركه مع الطالب فقط؛ الحسابات القديمة التي أُنشئت قبل حفظ الرمز ستظهر بلا رمز.</p>
+      <p class="help-text">أدخل بريدًا حقيقيًا للطالب وكلمة مرور أولية عند إنشاء الحساب. كلمة المرور لا تُحفظ في Firestore؛ استعادتها لاحقًا تكون عبر البريد الإلكتروني.</p>
       <p class="help-text">حذف ملف الطالب يوقف وصوله إلى بيانات المنصة، لكن سجل تسجيل الدخول يبقى في Firebase Authentication لعدم توفر حذف إداري ضمن الخطة المجانية.</p>
       <div class="report-table-wrap student-credentials-wrap"><table class="report-table student-credentials-table">
-        <thead><tr><th scope="col">اسم الطالب/ة</th><th scope="col">رمز الدخول</th><th scope="col">المرحلة</th><th scope="col">المستوى</th><th scope="col">الإجراءات</th></tr></thead>
-        <tbody>${students || `<tr><td class="report-empty-row" colspan="5">لا يوجد طلاب بعد. أضف أول طالب/ة لبدء التقارير.</td></tr>`}</tbody>
+        <thead><tr><th scope="col">اسم الطالب/ة</th><th scope="col">المرحلة</th><th scope="col">المستوى</th><th scope="col">الإجراءات</th></tr></thead>
+        <tbody>${students || `<tr><td class="report-empty-row" colspan="4">لا يوجد طلاب بعد. أضف أول طالب/ة لبدء التقارير.</td></tr>`}</tbody>
       </table></div>
     </section>
     <section class="settings-workspace">

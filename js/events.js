@@ -408,16 +408,10 @@ document.addEventListener("submit", (event) => {
     if (status) status.textContent = "";
     if (submit) submit.disabled = true;
     const loginRole = state.loginRole;
-    const studentName = loginRole === "student" ? $("#login-student-name").value.trim() : "";
-    const studentCode = loginRole === "student" ? client.normalizeStudentCode($("#login-code").value) : "";
-    const rememberStudent = loginRole === "student" && $("#remember-student-login").checked;
     const credentials = loginRole === "teacher"
       ? client.signInTeacher($("#login-email").value.trim(), $("#login-password").value)
-      : client.signInStudent(studentName, studentCode);
+      : client.signInStudent($("#login-email").value.trim(), $("#login-password").value);
     credentials
-      .then(() => {
-        if (rememberStudent) rememberStudentLogin(studentName, studentCode);
-      })
       .catch((error) => notify(client.getErrorMessage(error)))
       .finally(() => {
         if (submit?.isConnected) submit.disabled = false;

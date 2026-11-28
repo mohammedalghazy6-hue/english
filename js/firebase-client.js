@@ -10,37 +10,9 @@ const firebaseConfig = {
   measurementId: "G-E6WQ4SXPE5",
 };
 const FIREBASE_SDK_VERSION = "12.6.0";
-const STUDENT_CODE_LENGTH = 12;
 const allowedStages = new Set(["المرحلة الابتدائية", "المرحلة المتوسطة", "المرحلة الثانوية"]);
 const allowedLevels = new Set(["المستوى الأول", "المستوى الثاني", "المستوى الثالث", "المستوى الرابع"]);
-let pendingStudentName = "";
 let authStateRevision = 0;
-
-function normalizeStudentCode(value) {
-  return String(value || "")
-    .trim()
-    .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x0660))
-    .replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 0x06f0));
-}
-
-function createStudentCode() {
-  let code = "";
-  while (code.length < STUDENT_CODE_LENGTH) {
-    const bytes = new Uint8Array(24);
-    crypto.getRandomValues(bytes);
-    bytes.forEach((byte) => {
-      if (byte < 250 && code.length < STUDENT_CODE_LENGTH) code += String(byte % 10);
-    });
-  }
-  return code;
-}
-
-async function getStudentAuthEmail(code) {
-  if (!globalThis.crypto?.subtle) throw new Error("يتطلب إنشاء حساب الطالب اتصالًا آمنًا عبر HTTPS.");
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code));
-  const localPart = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  return `${localPart}@students.itqan-1119e.firebaseapp.com`;
-}
 
 async function initializeItqanFirebase() {
   try {
@@ -57,43 +29,16 @@ async function initializeItqanFirebase() {
     const cloudStore = createItqanCloudStore(db, firestoreSdk);
 
     window.ItqanFirebase = {
-      normalizeStudentCode,
       signInTeacher(email, password) {
         return authSdk.signInWithEmailAndPassword(auth, email, password);
       },
-      async signInStudent(name, code) {
-        const normalizedName = String(name || "").trim().normalize("NFC");
-        const normalizedCode = normalizeStudentCode(code);
-        if (!normalizedName || !new RegExp(`^\\d{${STUDENT_CODE_LENGTH}}$`).test(normalizedCode)) {
-          throw new Error("أدخل اسم الطالب ورمز الدخول كاملًا.");
-        }
-
-        pendingStudentName = normalizedName;
-        let credential;
-        try {
-          credential = await authSdk.signInWithEmailAndPassword(
-            auth,
-            await getStudentAuthEmail(normalizedCode),
-            normalizedCode,
-          );
-          const profileSnapshot = await firestoreSdk.getDoc(
-            firestoreSdk.doc(db, "users", credential.user.uid),
-          );
-          const profile = profileSnapshot.data();
-          const profileName = String(profile?.name || "").trim().normalize("NFC");
-          if (!profileSnapshot.exists()
-            || profile?.role !== "student"
-            || profileName !== normalizedName
-            || (typeof profile?.accessCode === "string" && profile.accessCode !== normalizedCode)) {
-            await authSdk.signOut(auth);
-            throw new Error("اسم الطالب أو رمز الدخول غير صحيح.");
-          }
-          pendingStudentName = "";
-          return credential;
-        } catch (error) {
-          if (!credential) pendingStudentName = "";
-          throw error;
-        }
+      signInStudent(email, password) {
+        return authSdk.signInWithEmailAndPassword(auth, String(email || "").trim(), password);
+      },
+      sendStudentPasswordReset(email) {
+        const normalizedEmail = String(email || "").trim();
+        if (!normalizedEmail) throw new Error("أدخل البريد الإلكتروني أولًا.");
+        return authSdk.sendPasswordResetEmail(auth, normalizedEmail);
       },
       signOut() {
         window.itqanFirebaseAuthError = "";
@@ -101,10 +46,17 @@ async function initializeItqanFirebase() {
       },
       async createStudent(data) {
         const name = typeof data?.name === "string" ? data.name.trim().normalize("NFC") : "";
+        const email = typeof data?.email === "string" ? data.email.trim().toLowerCase() : "";
+        const password = typeof data?.password === "string" ? data.password : "";
         const stage = data?.stage;
         const level = data?.level;
-        if (!name || name.length > 80 || !allowedStages.has(stage) || !allowedLevels.has(level)) {
-          throw new Error("تحقق من اسم الطالب والمرحلة والمستوى.");
+        if (!name || name.length > 80
+          || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+          || password.length < 8
+          || password.length > 128
+          || !allowedStages.has(stage)
+          || !allowedLevels.has(level)) {
+          throw new Error("تحقق من اسم الطالب والبريد وكلمة المرور والمرحلة والمستوى.");
         }
         const creator = auth.currentUser;
         if (!creator) throw new Error("يجب تسجيل الدخول بحساب المعلم أولًا.");
@@ -116,23 +68,9 @@ async function initializeItqanFirebase() {
         const provisioningApp = appSdk.initializeApp(firebaseConfig, `student-provision-${crypto.randomUUID()}`);
         const provisioningAuth = authSdk.getAuth(provisioningApp);
         let credential = null;
-        let code = "";
         try {
           await authSdk.setPersistence(provisioningAuth, authSdk.inMemoryPersistence);
-          for (let attempt = 0; attempt < 5; attempt += 1) {
-            code = createStudentCode();
-            try {
-              credential = await authSdk.createUserWithEmailAndPassword(
-                provisioningAuth,
-                await getStudentAuthEmail(code),
-                code,
-              );
-              break;
-            } catch (error) {
-              if (error?.code !== "auth/email-already-in-use" || attempt === 4) throw error;
-            }
-          }
-          if (!credential) throw new Error("تعذر إنشاء حساب الطالب. حاول مرة أخرى.");
+          credential = await authSdk.createUserWithEmailAndPassword(provisioningAuth, email, password);
 
           const student = {
             id: credential.user.uid,
@@ -141,7 +79,6 @@ async function initializeItqanFirebase() {
             level,
             canPrint: true,
             avatar: "",
-            accessCode: code,
           };
           try {
             await firestoreSdk.setDoc(firestoreSdk.doc(db, "users", student.id), {
@@ -151,7 +88,6 @@ async function initializeItqanFirebase() {
               level,
               canPrint: true,
               avatar: "",
-              accessCode: code,
               createdBy: creator.uid,
               createdAt: firestoreSdk.serverTimestamp(),
             });
@@ -164,7 +100,7 @@ async function initializeItqanFirebase() {
             }
             throw error;
           }
-          return { student, code };
+          return { student };
         } finally {
           try {
             await appSdk.deleteApp(provisioningApp);
@@ -215,14 +151,14 @@ async function initializeItqanFirebase() {
       getErrorMessage(error) {
         const code = String(error?.code || "");
         const messages = {
-          "auth/invalid-credential": "الاسم أو رمز الدخول غير صحيح.",
-          "auth/user-not-found": "الاسم أو رمز الدخول غير صحيح.",
+          "auth/invalid-credential": "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
+          "auth/user-not-found": "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
           "auth/too-many-requests": "محاولات كثيرة. انتظر قليلًا ثم حاول مجددًا.",
-          "auth/email-already-in-use": "تعذر إنشاء رمز دخول فريد. حاول إضافة الطالب مرة أخرى.",
+          "auth/email-already-in-use": "يوجد حساب مسجل بهذا البريد الإلكتروني.",
           "auth/operation-not-allowed": "فعّل موفر البريد الإلكتروني/كلمة المرور في Firebase Authentication؛ تفعيل Anonymous وحده لا يكفي.",
           "auth/admin-restricted-operation": "إنشاء حساب الطالب غير مفعّل. فعّل موفر البريد الإلكتروني/كلمة المرور في Firebase Authentication.",
-          "auth/invalid-email": "تعذر إنشاء حساب الطالب بسبب إعداد البريد الداخلي. تحقق من إعدادات Firebase Authentication.",
-          "auth/weak-password": "تعذر إنشاء كلمة مرور رمز الدخول. أنشئ الرمز من جديد وحاول مجددًا.",
+          "auth/invalid-email": "أدخل بريدًا إلكترونيًا صالحًا.",
+          "auth/weak-password": "كلمة المرور ضعيفة. استخدم 8 أحرف أو أرقام على الأقل.",
           "auth/unauthorized-domain": "أضف نطاق الموقع إلى النطاقات المسموح بها في Firebase Authentication.",
           "auth/network-request-failed": "تعذر الاتصال بخدمات Firebase. تحقق من اتصال الإنترنت.",
           "permission-denied": "رفضت قواعد Firestore العملية. تحقق من نشر القواعد المحدّثة وصلاحية المعلم.",
@@ -235,7 +171,6 @@ async function initializeItqanFirebase() {
     authSdk.onAuthStateChanged(auth, async (user) => {
       const stateRevision = ++authStateRevision;
       if (!user) {
-        pendingStudentName = "";
         window.ItqanFirebase.clearCloudSession();
         window.applyItqanFirebaseIdentity(null);
         return;
@@ -251,10 +186,6 @@ async function initializeItqanFirebase() {
         if (!profileSnapshot.exists()) throw new Error("لا يوجد ملف صلاحيات لهذا الحساب.");
         const profile = profileSnapshot.data();
         if (!["teacher", "student"].includes(profile.role)) throw new Error("دور الحساب غير صالح.");
-        const validStudentName = profile.role !== "student"
-          || !pendingStudentName
-          || String(profile.name || "").trim().normalize("NFC") === pendingStudentName;
-        if (!validStudentName) throw new Error("اسم الطالب أو رمز الدخول غير صحيح.");
         if ((profile.role === "teacher" && token.signInProvider !== "password")
           || (profile.role === "student" && !["password", "custom"].includes(token.signInProvider))) {
           throw new Error("طريقة الدخول لا تطابق نوع هذا الحساب.");
@@ -277,7 +208,6 @@ async function initializeItqanFirebase() {
           window.ItqanFirebase.loadClassData(user, profile, studentsPromise),
         ]);
         if (stateRevision !== authStateRevision || auth.currentUser?.uid !== user.uid) return;
-        pendingStudentName = "";
         window.itqanFirebaseAuthError = "";
         authPhase = "عرض بيانات الحساب";
         window.applyItqanFirebaseIdentity(user, profile, students, classData);

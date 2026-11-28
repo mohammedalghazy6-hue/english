@@ -60,15 +60,31 @@ document.addEventListener("click", (event) => {
   }
   const id = target.dataset.id;
   switch (target.dataset.action) {
-    case "toggle-saved-student-accounts":
-      toggleSavedStudentAccounts();
+    case "send-student-password-reset": {
+      const email = $("#login-email")?.value.trim();
+      if (!email) {
+        notify("أدخل البريد الإلكتروني أولًا.");
+        break;
+      }
+      if (!window.ItqanFirebase) {
+        notify("خدمة الحساب غير متاحة.");
+        break;
+      }
+      target.disabled = true;
+      window.ItqanFirebase.sendStudentPasswordReset(email)
+        .then(() => notify("إذا كان البريد مسجلًا، فستصلك رسالة استعادة كلمة المرور."))
+        .catch((error) => {
+          if (error?.code === "auth/user-not-found") {
+            notify("إذا كان البريد مسجلًا، فستصلك رسالة استعادة كلمة المرور.");
+          } else {
+            notify(window.ItqanFirebase.getErrorMessage(error));
+          }
+        })
+        .finally(() => {
+          if (target.isConnected) target.disabled = false;
+        });
       break;
-    case "use-saved-student-account":
-      useSavedStudentAccount(Number(target.dataset.accountIndex), target);
-      break;
-    case "delete-saved-student-account":
-      deleteSavedStudentAccount(Number(target.dataset.accountIndex));
-      break;
+    }
     case "logout":
       if (!window.ItqanFirebase) {
         notify("خدمة تسجيل الدخول غير متاحة.");
@@ -856,23 +872,6 @@ document.addEventListener("click", (event) => {
     }
     case "print-report": window.print(); break;
     case "delete-student": deleteStudent(id); break;
-    case "copy-student-code": {
-      const input = $("#student-access-code");
-      const code = target.dataset.code || input?.value;
-      if (!code) break;
-      if (!navigator.clipboard?.writeText) {
-        if (input) input.select();
-        notify(input ? "حدد الرمز وانسخه يدويًا." : "حدد الرمز الظاهر في الجدول وانسخه يدويًا.");
-        break;
-      }
-      navigator.clipboard.writeText(code)
-        .then(() => notify("تم نسخ رمز الطالب."))
-        .catch((error) => {
-          console.error("تعذر نسخ رمز الطالب:", error);
-          notify("تعذر النسخ تلقائيًا. حدد الرمز وانسخه يدويًا.");
-        });
-      break;
-    }
     case "close-modal": closeModal(); break;
   }
 });

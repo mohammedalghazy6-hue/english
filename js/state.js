@@ -624,7 +624,6 @@ window.applyItqanFirebaseIdentity = (user, profile = {}, students = [], cloudDat
       level: String(student.level || ""),
       avatar: String(student.avatar || ""),
       canPrint: student.canPrint === true,
-      accessCode: String(student.accessCode || ""),
     }));
     state.currentStudentId = state.students.some((student) => student.id === state.currentStudentId)
       ? state.currentStudentId
