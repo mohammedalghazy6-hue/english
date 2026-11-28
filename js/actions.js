@@ -1,5 +1,5 @@
 function render() {
-  if (state.authenticated) {
+  if (state.sessionActive) {
     $("#sidebar").hidden = false;
     $(".main-column").style.width = "";
     $(".main-column").style.marginRight = "";
@@ -11,7 +11,7 @@ function render() {
 }
 
 document.addEventListener("click", (event) => {
-  const target = event.target.closest("[data-page], [data-action], [data-role], [data-login-role], [data-settings-area], [data-settings-category], [data-list-filter], [data-event-action]");
+  const target = event.target.closest("[data-page], [data-action], [data-role], [data-local-role], [data-settings-area], [data-settings-category], [data-list-filter], [data-event-action]");
   if (!target) return;
   if (target.dataset.listFilter) {
     state.listFilters[target.dataset.listFilter] = target.dataset.filterValue;
@@ -49,48 +49,29 @@ document.addEventListener("click", (event) => {
     closeSidebar();
     return;
   }
-  if (target.dataset.loginRole) {
-    if (window.itqanFirebaseAuthReady && window.ItqanFirebase) {
-      window.itqanFirebaseAuthError = "";
-      const status = $("#login-form [role='status']");
-      if (status) status.textContent = "";
-    }
-    renderLoginFields(target.dataset.loginRole);
+  if (target.dataset.localRole) {
+    renderLocalAccess(target.dataset.localRole);
     return;
   }
   const id = target.dataset.id;
   switch (target.dataset.action) {
-    case "send-student-password-reset": {
-      const email = $("#login-email")?.value.trim();
-      if (!email) {
-        notify("أدخل البريد الإلكتروني أولًا.");
-        break;
-      }
-      if (!window.ItqanFirebase) {
-        notify("خدمة الحساب غير متاحة.");
-        break;
-      }
-      target.disabled = true;
-      window.ItqanFirebase.sendStudentPasswordReset(email)
-        .then(() => notify("إذا كان البريد مسجلًا، فستصلك رسالة استعادة كلمة المرور."))
-        .catch((error) => {
-          if (error?.code === "auth/user-not-found") {
-            notify("إذا كان البريد مسجلًا، فستصلك رسالة استعادة كلمة المرور.");
-          } else {
-            notify(window.ItqanFirebase.getErrorMessage(error));
-          }
-        })
-        .finally(() => {
-          if (target.isConnected) target.disabled = false;
-        });
+    case "enter-local-teacher":
+      state.sessionActive = true;
+      state.role = "teacher";
+      state.currentStudentId = state.students[0]?.id || "";
+      state.page = "home";
+      save();
+      render();
       break;
-    }
     case "logout":
-      if (!window.ItqanFirebase) {
-        notify("خدمة تسجيل الدخول غير متاحة.");
-        break;
-      }
-      window.ItqanFirebase.signOut().catch((error) => notify(window.ItqanFirebase.getErrorMessage(error)));
+      state.sessionActive = false;
+      state.role = "student";
+      state.currentStudentId = "";
+      state.localAccessRole = "teacher";
+      activeLessonId = "";
+      state.page = "home";
+      save();
+      render();
       break;
     case "back-to-lessons":
       exitReaderFullscreen();

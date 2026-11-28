@@ -197,7 +197,7 @@ function renderReports() {
   }).join("");
   return `${demoNote()}${pageHeading("التقارير والشهادات", state.role === "teacher" ? "أدر درجات الطلاب وبيانات تقاريرهم." : "تابع درجاتك واطبع شهادة الاجتياز عند إتاحتها.", state.role === "teacher" ? `<button class="button secondary" data-action="new-student">＋ إضافة طالب</button>` : "")}
     ${state.role === "teacher" ? `<section class="panel" style="margin-bottom:16px"><div class="form-grid">${studentOptions}${metadata}<div class="field"><label>السماح بطباعة الشهادة</label><select data-student-field="canPrint"><option value="true" ${student.canPrint ? "selected" : ""}>مسموح</option><option value="false" ${!student.canPrint ? "selected" : ""}>غير مسموح</option></select></div></div>
-      <p class="help-text">يستخدم الطالب بريده الإلكتروني وكلمة المرور المسجلين للدخول.</p>
+      <p class="help-text">تُحفظ ملفات الطلاب وبياناتهم محليًا على هذا الجهاز.</p>
       <div class="student-list" style="margin-top:14px">${state.students.map((item) => `<div class="student-row"><div>${avatarMarkup(item)}<div><strong>${escapeHTML(item.name)}</strong><span>${escapeHTML(item.stage)} · ${escapeHTML(item.level)}</span></div></div><div class="card-actions"><button class="button small danger" data-action="delete-student" data-id="${escapeHTML(item.id)}">حذف الطالب</button></div></div>`).join("")}</div>
     </section>` : ""}
     <div class="certificate-heading" style="display:none"><img src="assets/شعار.png" alt="شعار منصة إتقان"><h1>منصة إتقان</h1><p>شهادة اجتياز</p><p>الأستاذ محمد مجيب الله رحيم الله أميرعلي الغازي</p><p>اسم الطالب: ${escapeHTML(student?.name || "")} · ${escapeHTML(student?.stage || "")} · ${escapeHTML(student?.level || "")}</p></div>
@@ -212,12 +212,11 @@ function renderReports() {
 function renderProfile() {
   const user = currentUser();
   const isTeacher = state.role === "teacher";
-  return `${demoNote()}${pageHeading("الملف الشخصي", "بيانات حسابك في منصة إتقان.")}
+  return `${demoNote()}${pageHeading("الملف الشخصي", "بياناتك في منصة إتقان.")}
     <div class="profile-grid">
       <section class="profile-card">${avatarMarkup(user, "avatar-large")}<h2>${escapeHTML(user.name || "")}</h2><p>${isTeacher ? "معلم" : "طالب"}</p><label class="button secondary small" for="avatar-upload">تغيير الصورة</label><input id="avatar-upload" type="file" accept="image/*" hidden></section>
       <form class="profile-fields" id="profile-form">
         <div class="field"><label for="profile-name">الاسم</label><input id="profile-name" name="name" value="${escapeHTML(user.name || "")}" maxlength="80" required></div>
-        <div class="field"><label for="profile-email">البريد الإلكتروني</label><input id="profile-email" name="email" type="email" value="${escapeHTML(user.email || "")}" readonly></div>
         ${isTeacher ? `<div class="field full"><label for="profile-specialization">التخصص</label><input id="profile-specialization" name="specialization" value="${escapeHTML(user.specialization || "")}" maxlength="100"></div>` : `<div class="field"><label>المرحلة</label><input value="${escapeHTML(user.stage || "")}" readonly></div><div class="field"><label>المستوى</label><input value="${escapeHTML(user.level || "")}" readonly></div>`}
         <button class="button" type="submit">حفظ التعديلات</button>
       </form>
@@ -226,7 +225,7 @@ function renderProfile() {
 
 function renderSettings() {
   if (state.role !== "teacher") {
-    return `${pageHeading("الإعدادات", "إدارة إعدادات المنصة متاحة للمعلم فقط.")}<div class="empty-state"><strong>إعدادات المعلم</strong>يمكنك تعديل بيانات حسابك من صفحة الملف الشخصي.</div>`;
+    return `${pageHeading("الإعدادات", "إدارة إعدادات المنصة متاحة للمعلم فقط.")}<div class="empty-state"><strong>إعدادات المعلم</strong>يمكنك تعديل بياناتك من صفحة الملف الشخصي.</div>`;
   }
   const area = SETTINGS_AREAS.some(([key]) => key === state.settingsArea) ? state.settingsArea : "lessons";
   const groups = SETTINGS_CATALOG[area];
@@ -257,20 +256,18 @@ function renderSettings() {
   return `${demoNote()}${pageHeading("لوحة تحكم المعلم", `${areaTitle} — اضبط إعدادات المحتوى والنشر وطريقة العرض.`)}
     <section class="panel" style="margin-bottom:16px">
       <div class="panel-header">
-        <div><h2>إدارة الطلاب والطالبات</h2><p>أضف حسابًا، وعدّل بياناته، أو احذف ملفه من المنصة.</p></div>
+        <div><h2>إدارة الطلاب والطالبات</h2><p>أضف سجلًا محليًا للطالب، وعدّل بياناته أو احذفه.</p></div>
         <button class="button" data-action="new-student">＋ إضافة طالب/ة</button>
       </div>
-      <p class="help-text">يتطلب إنشاء دخول الطالب تفعيل البريد الإلكتروني/كلمة المرور في Firebase Authentication؛ تفعيل Anonymous وحده لا يكفي.</p>
-      <p class="help-text">يمكن استخدام بريد اصطناعي فريد لتسجيل الدخول، لكن استعادة كلمة المرور لن تعمل إلا عبر بريد حقيقي. كلمة المرور لا تُحفظ في Firestore.</p>
-      <p class="help-text">حذف ملف الطالب يوقف وصوله إلى بيانات المنصة، لكن سجل تسجيل الدخول يبقى في Firebase Authentication لعدم توفر حذف إداري ضمن الخطة المجانية.</p>
-      <div class="report-table-wrap student-credentials-wrap"><table class="report-table student-credentials-table">
+      <p class="help-text">هذه السجلات ليست حسابات دخول، وتُحفظ محليًا في هذا المتصفح فقط.</p>
+      <div class="report-table-wrap student-records-wrap"><table class="report-table student-records-table">
         <thead><tr><th scope="col">اسم الطالب/ة</th><th scope="col">المرحلة</th><th scope="col">المستوى</th><th scope="col">الإجراءات</th></tr></thead>
         <tbody>${students || `<tr><td class="report-empty-row" colspan="4">لا يوجد طلاب بعد. أضف أول طالب/ة لبدء التقارير.</td></tr>`}</tbody>
       </table></div>
     </section>
     <section class="settings-workspace">
       <header class="settings-header">
-        <div><span class="eyebrow">إعدادات المنصة</span><h2>لوحة تحكم المعلم${area === "assignments" ? " — Assignments Configuration" : ""}</h2><p>تُحفظ الإعدادات تلقائيًا وتُزامَن بيانات الصف عند الاتصال.</p></div>
+        <div><span class="eyebrow">إعدادات المنصة</span><h2>لوحة تحكم المعلم${area === "assignments" ? " — Assignments Configuration" : ""}</h2><p>تُحفظ الإعدادات تلقائيًا على هذا الجهاز.</p></div>
         <span class="settings-save-state"><span></span> حفظ تلقائي</span>
       </header>
       <div class="settings-tabs" role="tablist" aria-label="أقسام الإعدادات">${areaTabs}</div>

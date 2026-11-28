@@ -330,37 +330,32 @@ function newStudentModal() {
   openModal("إضافة طالب/ة", `<form><div class="form-grid">
     <div class="field"><label for="new-student-first-name">الاسم الأول</label><input id="new-student-first-name" name="firstName" required maxlength="40" autocomplete="given-name"></div>
     <div class="field"><label for="new-student-last-name">اسم العائلة</label><input id="new-student-last-name" name="lastName" required maxlength="39" autocomplete="family-name"></div>
-    <div class="field"><label for="new-student-email">البريد الإلكتروني للطالب</label><input id="new-student-email" name="email" type="email" required autocomplete="email"><small class="help-text">يمكن استخدام بريد اصطناعي فريد لتسجيل الدخول. أعطِ الطالب البريد نفسه؛ البريد الاصطناعي لا يستقبل رسائل.</small></div>
-    <div class="field"><label for="new-student-password">كلمة المرور الأولية</label><input id="new-student-password" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"><small class="help-text">8 أحرف أو أرقام على الأقل. لا تُحفظ كلمة المرور في ملف الطالب.</small></div>
     <div class="field"><label for="new-student-stage">المرحلة</label><select id="new-student-stage" name="stage"><option>المرحلة الابتدائية</option><option>المرحلة المتوسطة</option><option>المرحلة الثانوية</option></select></div>
     <div class="field"><label for="new-student-level">المستوى</label><select id="new-student-level" name="level"><option>المستوى الأول</option><option>المستوى الثاني</option><option>المستوى الثالث</option><option>المستوى الرابع</option></select></div>
-    </div><p class="help-text" style="margin-top:10px">سيُنشأ حساب Firebase Authentication بالبريد وكلمة المرور المحددين. استعادة كلمة المرور بالبريد تعمل فقط إذا كان البريد حقيقيًا ويمكنه استقبال الرسائل.</p><div class="form-actions"><button class="button" type="submit">إضافة الطالب/ة</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, (formData, form) => {
-    const submit = $('button[type="submit"]', form);
-    if (submit) submit.disabled = true;
-    window.ItqanFirebase.createStudent({
-      name: [formData.get("firstName"), formData.get("lastName")]
-        .map((part) => String(part || "").trim())
-        .filter(Boolean)
-        .join(" "),
-      email: String(formData.get("email") || "").trim(),
-      password: String(formData.get("password") || ""),
-      stage: formData.get("stage"),
-      level: formData.get("level"),
-    })
-      .then(({ student }) => {
-        state.students.push({ ...student, email: "", avatar: "" });
-        state.scores[student.id] = getReportItemsFlat().map(() => 0);
-        state.currentStudentId = student.id;
-        closeModal();
-        save();
-        render();
-        notify("تم إنشاء حساب الطالب. زوّده بالبريد وكلمة المرور المحددين.");
-      })
-      .catch((error) => {
-        console.error("تعذرت إضافة حساب الطالب:", error);
-        notify(window.ItqanFirebase.getErrorMessage(error));
-        if (submit?.isConnected) submit.disabled = false;
-      });
+    </div><p class="help-text" style="margin-top:10px">سيُحفظ سجل الطالب على هذا الجهاز فقط، دون إنشاء حساب دخول.</p><div class="form-actions"><button class="button" type="submit">إضافة الطالب/ة</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, (formData) => {
+    const name = [formData.get("firstName"), formData.get("lastName")]
+      .map((part) => String(part || "").trim())
+      .filter(Boolean)
+      .join(" ");
+    if (!name) {
+      notify("أدخل اسم الطالب/ة.");
+      return;
+    }
+    const student = {
+      id: `student-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      name,
+      stage: String(formData.get("stage") || ""),
+      level: String(formData.get("level") || ""),
+      avatar: "",
+      canPrint: false,
+    };
+    state.students.push(student);
+    state.scores[student.id] = getReportItemsFlat().map(() => 0);
+    state.currentStudentId = student.id;
+    closeModal();
+    save();
+    render();
+    notify("تمت إضافة سجل الطالب محليًا.");
   });
 }
 
@@ -375,7 +370,7 @@ function editStudentModal(id) {
     <div class="field"><label for="edit-student-stage">المرحلة</label><select id="edit-student-stage" name="stage">${options(stages, student.stage)}</select></div>
     <div class="field"><label for="edit-student-level">المستوى</label><select id="edit-student-level" name="level">${options(levels, student.level)}</select></div>
     <div class="field"><label for="edit-student-can-print">طباعة الشهادة</label><select id="edit-student-can-print" name="canPrint"><option value="true" ${student.canPrint ? "selected" : ""}>مسموح</option><option value="false" ${!student.canPrint ? "selected" : ""}>غير مسموح</option></select></div>
-    </div><div class="form-actions"><button class="button" type="submit">حفظ التعديلات</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, (formData, form) => {
+    </div><div class="form-actions"><button class="button" type="submit">حفظ التعديلات</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, (formData) => {
     const name = String(formData.get("name") || "").trim();
     const updates = {
       name,
@@ -387,40 +382,29 @@ function editStudentModal(id) {
       notify("أدخل اسم الطالب/ة.");
       return;
     }
-    const submit = $('button[type="submit"]', form);
-    if (submit) submit.disabled = true;
-    window.ItqanFirebase.updateStudentProfile(id, updates)
-      .then(() => {
-        Object.assign(student, updates);
-        save();
-        closeModal();
-        render();
-        notify("تم تحديث بيانات الطالب/ة.");
-      })
-      .catch((error) => {
-        notify(window.ItqanFirebase.getErrorMessage(error));
-        if (submit?.isConnected) submit.disabled = false;
-      });
+    Object.assign(student, updates);
+    save();
+    closeModal();
+    render();
+    notify("تم تحديث بيانات الطالب/ة.");
   });
 }
 
 function deleteStudent(id) {
   const student = state.students.find((item) => item.id === id);
-  if (!student || !window.confirm(`حذف ملف الطالب ${student.name} من المنصة؟ لن يتمكن من الوصول إلى بيانات الصف بعد الحذف. لا يمكن حذف سجل Firebase Authentication دون خادم إداري.`)) return;
-  window.ItqanFirebase.deleteStudent(id)
-    .then(() => {
-      state.students = state.students.filter((item) => item.id !== id);
-      delete state.scores[id];
-      Object.keys(state.completions).forEach((key) => { state.completions[key] = state.completions[key].filter((studentId) => studentId !== id); });
-      Object.keys(state.submissions).forEach((key) => {
-        state.submissions[key] = state.submissions[key].filter((submission) => submission.studentId !== id);
-        if (!state.submissions[key].length) delete state.submissions[key];
-      });
-      Object.keys(state.attempts).forEach((key) => { if (key.startsWith(`${id}:`)) delete state.attempts[key]; });
-      state.currentStudentId = state.students[0]?.id || "";
-      save(); render(); notify("تم حذف حساب الطالب.");
-    })
-    .catch((error) => notify(window.ItqanFirebase.getErrorMessage(error)));
+  if (!student || !window.confirm(`حذف سجل الطالب ${student.name} وجميع بياناته المرتبطة من هذا الجهاز؟ لا يمكن التراجع عن ذلك.`)) return;
+  state.students = state.students.filter((item) => item.id !== id);
+  delete state.scores[id];
+  Object.keys(state.completions).forEach((key) => { state.completions[key] = state.completions[key].filter((studentId) => studentId !== id); });
+  Object.keys(state.submissions).forEach((key) => {
+    state.submissions[key] = state.submissions[key].filter((submission) => submission.studentId !== id);
+    if (!state.submissions[key].length) delete state.submissions[key];
+  });
+  Object.keys(state.attempts).forEach((key) => { if (key.startsWith(`${id}:`)) delete state.attempts[key]; });
+  state.currentStudentId = state.students[0]?.id || "";
+  save();
+  render();
+  notify("تم حذف سجل الطالب من هذا الجهاز.");
 }
 
 function deleteTask(kind, id) {

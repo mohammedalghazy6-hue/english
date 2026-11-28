@@ -22,7 +22,7 @@ function createDemoState() {
     scores[student.id] = defaultReportItems.map((_, index) => Math.max(50, 95 - studentIndex * 7 - (index % 4) * 3));
   });
   return {
-    authenticated: false,
+    sessionActive: false,
     role: "student",
     currentStudentId: "",
     page: "home",
@@ -31,7 +31,6 @@ function createDemoState() {
     settingsCategory: "",
     teacher: {
       name: "معلم المنصة",
-      email: "",
       specialization: "اللغة العربية واللغة الإنجليزية",
       avatar: "",
     },
@@ -80,18 +79,15 @@ function loadState() {
 }
 
 let state = loadState();
-state.authenticated = false;
+state.sessionActive = false;
 state.role = "student";
 state.currentStudentId = "";
-state.students = [];
-state.teacher = {
-  name: "معلم المنصة",
-  email: "",
-  specialization: "",
-  avatar: "",
-};
-window.itqanFirebaseAuthReady = false;
-window.itqanFirebaseAuthError = "";
+state.localAccessRole = "teacher";
+if (!Array.isArray(state.students)) state.students = [];
+if (!state.teacher || typeof state.teacher !== "object") state.teacher = createDemoState().teacher;
+delete state.teacher.email;
+state.students = state.students.filter((student) => student && typeof student === "object");
+state.students.forEach((student) => delete student.email);
 if (!state.reportItems || typeof state.reportItems !== "object") state.reportItems = {};
 if (!state.reportMaxScores || typeof state.reportMaxScores !== "object") state.reportMaxScores = {};
 REPORT_CATEGORIES.forEach((category) => {
@@ -541,182 +537,16 @@ function getEditorHtml(page) {
   return sanitizeLessonEditorHtml(parsed.body.innerHTML);
 }
 const save = () => {
-  let localSaved = false;
-  let cloudSaveScheduled = false;
-  const persistedState = {
-    ...state,
-    authenticated: false,
-    role: "student",
-    currentStudentId: "",
-    students: [],
-    teacher: { name: "معلم المنصة", email: "", specialization: "", avatar: "" },
-    scores: {},
-    submissions: {},
-    completions: {},
-    attempts: {},
-    lessonLearning: { responses: {}, pageChoiceResponses: {} },
-    notifications: [],
-  };
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(persistedState));
-    localSaved = true;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return true;
   } catch (error) {
-    console.error("تعذر حفظ بيانات العرض:", error);
+    console.error("تعذر حفظ بيانات المنصة محليًا:", error);
     notify("تعذر الحفظ محليًا. جرّب ملفًا أصغر أو امسح بعض البيانات.");
-  }
-  if (window.itqanClassDataReady && state.authenticated && window.ItqanFirebase) {
-    if (window.itqanSkipNextCloudSave) {
-      window.itqanSkipNextCloudSave = false;
-    } else {
-      cloudSaveScheduled = true;
-      const saveOwnerId = window.itqanClassOwnerId;
-      const saveRole = state.role;
-      const saveSessionGeneration = window.itqanSessionGeneration;
-      window.ItqanFirebase.saveClassData(saveOwnerId, saveRole, state).catch((error) => {
-        if (saveSessionGeneration !== window.itqanSessionGeneration || !window.itqanClassDataReady || !state.authenticated) return;
-        console.error("تعذرت مزامنة بيانات المنصة مع Firestore:", error);
-        if (saveOwnerId !== window.itqanClassOwnerId || saveRole !== state.role) return;
-        window.itqanCloudSyncStatus = "error";
-        window.itqanCloudSyncMessage = "تعذرت مزامنة البيانات مع Firestore. تحقق من الاتصال وقواعد قاعدة البيانات.";
-        window.refreshItqanCloudStatusNotice?.();
-        if (!window.itqanCloudSyncErrorNotified) {
-          window.itqanCloudSyncErrorNotified = true;
-          notify(window.itqanCloudSyncMessage);
-        }
-      });
-    }
-  }
-  return localSaved || cloudSaveScheduled;
-};
-window.applyItqanFirebaseIdentity = (user, profile = {}, students = [], cloudData = {}) => {
-  window.itqanSessionGeneration = (window.itqanSessionGeneration || 0) + 1;
-  if (!user) {
-    window.itqanClassDataReady = false;
-    window.itqanClassOwnerId = "";
-    window.itqanAuthenticatedUid = "";
-    activeLessonId = "";
-    readerMode = "read";
-    readerPanel = "";
-    state.authenticated = false;
-    state.role = "student";
-    state.currentStudentId = "";
-    state.students = [];
-    state.teacher = { name: "معلم المنصة", email: "", specialization: "", avatar: "" };
-  } else if (profile.role === "teacher") {
-    window.itqanClassOwnerId = user.uid;
-    activeLessonId = "";
-    readerMode = "read";
-    readerPanel = "";
-    state.authenticated = true;
-    state.role = "teacher";
-    state.page = "home";
-    state.teacher = {
-      name: String(profile.name || "المعلم"),
-      email: String(user.email || profile.email || ""),
-      specialization: String(profile.specialization || ""),
-      avatar: String(profile.avatar || ""),
-    };
-    state.students = students.map((student) => ({
-      id: String(student.id),
-      name: String(student.name || "طالب"),
-      email: "",
-      stage: String(student.stage || ""),
-      level: String(student.level || ""),
-      avatar: String(student.avatar || ""),
-      canPrint: student.canPrint === true,
-    }));
-    state.currentStudentId = state.students.some((student) => student.id === state.currentStudentId)
-      ? state.currentStudentId
-      : (state.students[0]?.id || "");
-  } else if (profile.role === "student") {
-    if (typeof profile.createdBy !== "string" || !profile.createdBy) {
-      window.itqanFirebaseAuthError = "تعذر العثور على مساحة المعلم لهذا الحساب.";
-      window.itqanFirebaseAuthReady = true;
-      render();
-      return;
-    }
-    window.itqanClassOwnerId = profile.createdBy;
-    activeLessonId = "";
-    readerMode = "read";
-    readerPanel = "";
-    const student = {
-      id: user.uid,
-      name: String(profile.name || "طالب"),
-      email: "",
-      stage: String(profile.stage || ""),
-      level: String(profile.level || ""),
-      avatar: String(profile.avatar || ""),
-      canPrint: profile.canPrint === true,
-    };
-    state.authenticated = true;
-    state.role = "student";
-    state.page = "home";
-    state.students = [student];
-    state.currentStudentId = user.uid;
-    if (!Array.isArray(state.scores[user.uid])) {
-      state.scores[user.uid] = getReportItemsFlat().map(() => 0);
-    }
-  } else {
-    window.itqanClassDataReady = false;
-    window.itqanClassOwnerId = "";
-    state.authenticated = false;
-    state.role = "student";
-    state.currentStudentId = "";
-    state.students = [];
-    state.teacher = { name: "معلم المنصة", email: "", specialization: "", avatar: "" };
-    window.itqanFirebaseAuthError = "نوع حساب غير صالح. تواصل مع مسؤول المنصة.";
-  }
-  if (user && cloudData && typeof cloudData === "object") {
-    if (window.itqanAuthenticatedUid !== user.uid) state.notifications = [];
-    window.itqanAuthenticatedUid = user.uid;
-    ["lessons", "homework", "exams", "questions"].forEach((key) => {
-      if (Array.isArray(cloudData[key])) state[key] = cloudData[key];
-    });
-    if (cloudData.reportItems && typeof cloudData.reportItems === "object") {
-      state.reportItems = { ...state.reportItems, ...cloudData.reportItems };
-    }
-    if (cloudData.reportMaxScores && typeof cloudData.reportMaxScores === "object") {
-      state.reportMaxScores = { ...state.reportMaxScores, ...cloudData.reportMaxScores };
-    }
-    if (cloudData.settings && typeof cloudData.settings === "object") {
-      state.settings = { ...state.settings, ...cloudData.settings };
-    }
-    ["scores", "submissions", "completions", "attempts", "lessonLearning"].forEach((key) => {
-      if (cloudData[key] && typeof cloudData[key] === "object") state[key] = cloudData[key];
-    });
-    if (Array.isArray(cloudData.bookTemplates)) state.bookTemplates = cloudData.bookTemplates;
-    if (cloudData.lessonFonts && typeof cloudData.lessonFonts === "object") state.lessonFonts = cloudData.lessonFonts;
-    if (cloudData.bookPresetFonts && typeof cloudData.bookPresetFonts === "object") state.bookPresetFonts = cloudData.bookPresetFonts;
-    REPORT_CATEGORIES.forEach((category) => {
-      const items = state.reportItems[category.key];
-      state.reportItems[category.key] = (Array.isArray(items) ? items : []).filter((item) => item && typeof item.name === "string" && item.name.trim());
-      const maxScore = Number(state.reportMaxScores[category.key]);
-      state.reportMaxScores[category.key] = Number.isSafeInteger(maxScore) && maxScore > 0 ? maxScore : 100;
-    });
-    const reportItemCount = getReportItemsFlat().length;
-    const targetStudentIds = state.role === "student" ? [state.currentStudentId] : state.students.map((student) => student.id);
-    targetStudentIds.forEach((studentId) => {
-      if (!Array.isArray(state.scores[studentId])) state.scores[studentId] = [];
-      const previousLength = state.scores[studentId].length;
-      state.scores[studentId].length = Math.max(previousLength, reportItemCount);
-      state.scores[studentId].fill(0, previousLength, reportItemCount);
-    });
-    window.itqanClassDataReady = true;
-    window.itqanCloudSyncStatus = "synced";
-    window.itqanCloudSyncMessage = "";
-    window.itqanCloudSyncErrorNotified = false;
-  }
-  window.itqanFirebaseAuthReady = true;
-  save();
-  render();
-  if (window.itqanPendingMigrationError) {
-    window.itqanCloudSyncStatus = "error";
-    window.itqanCloudSyncMessage = window.itqanPendingMigrationError;
-    window.itqanPendingMigrationError = "";
-    window.refreshItqanCloudStatusNotice?.();
-    notify(window.itqanCloudSyncMessage);
+    return false;
   }
 };
+save();
 
 function notify(message) {
   const toast = $("#toast");
@@ -725,21 +555,6 @@ function notify(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.classList.remove("show"), 2800);
 }
-
-function cloudStorageNoticeContent() {
-  if (window.itqanCloudSyncStatus === "error") {
-    return `<strong>تعذرت المزامنة</strong><p>${escapeHTML(window.itqanCloudSyncMessage || "تحقق من اتصال الإنترنت وقواعد Firestore؛ لا تعتبر التغييرات محفوظة سحابيًا حتى عودة الاتصال.")}</p>`;
-  }
-  if (window.itqanCloudSyncStatus === "syncing") {
-    return `<strong>جارٍ الحفظ السحابي</strong><p>تتم مزامنة الدروس والواجبات والدرجات وأعمال الطلاب مع Firestore.</p>`;
-  }
-  return `<strong>الحفظ السحابي مفعّل</strong><p>تُزامن الدروس والواجبات والدرجات وأعمال الطلاب مع مساحة المعلم في Firestore. درجات الطلاب وأعمالهم ليست ضمن النسخة المحلية.</p>`;
-}
-
-window.refreshItqanCloudStatusNotice = () => {
-  const notice = $(".demo-note");
-  if (notice) notice.innerHTML = cloudStorageNoticeContent();
-};
 
 function avatarMarkup(person, className = "avatar-small") {
   if (person?.avatar) return `<img class="avatar ${className}" src="${escapeHTML(person.avatar)}" alt="">`;

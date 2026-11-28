@@ -116,7 +116,7 @@ function renderEventsPage() {
 function isEventTeacher() {
   try {
     const appState = JSON.parse(localStorage.getItem("itqan-learning-demo-v1") || "null");
-    return appState?.authenticated === true && appState?.role === "teacher";
+    return appState?.sessionActive === true && appState?.role === "teacher";
   } catch (error) {
     console.error("تعذر التحقق من دور المستخدم لصفحة الفعالية:", error);
     return false;

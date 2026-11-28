@@ -177,22 +177,10 @@ document.addEventListener("change", (event) => {
     if (!student) return;
     const field = event.target.dataset.studentField;
     const value = field === "canPrint" ? event.target.value === "true" : event.target.value;
-    const previousValue = student[field];
-    const control = event.target;
-    control.disabled = true;
-    window.ItqanFirebase.updateStudentProfile(student.id, field, value)
-      .then(() => {
-        student[field] = value;
-        render();
-        notify("تم تحديث بيانات الطالب.");
-      })
-      .catch((error) => {
-        control.value = String(previousValue);
-        notify(window.ItqanFirebase.getErrorMessage(error));
-      })
-      .finally(() => {
-        if (control.isConnected) control.disabled = false;
-      });
+    student[field] = value;
+    save();
+    render();
+    notify("تم تحديث بيانات الطالب.");
     return;
   }
   if (event.target.matches(".report-max-score-input[data-report-max-score]")) {
@@ -395,54 +383,43 @@ document.addEventListener("submit", (event) => {
     submitLessonQuestion(event.target);
     return;
   }
-  if (event.target.id === "login-form") {
+  if (event.target.id === "local-student-form") {
     event.preventDefault();
-    const client = window.ItqanFirebase;
-    const submit = $('button[type="submit"]', event.target);
-    if (!client || !window.itqanFirebaseAuthReady) {
-      notify(window.itqanFirebaseAuthError || "خدمة تسجيل الدخول غير جاهزة.");
+    const formData = new FormData(event.target);
+    const student = state.students.find((item) => item.id === formData.get("studentId"));
+    if (!student) {
+      notify("اختر سجل طالب موجودًا على هذا الجهاز.");
       return;
     }
-    window.itqanFirebaseAuthError = "";
-    const status = $("#login-form [role='status']");
-    if (status) status.textContent = "";
-    if (submit) submit.disabled = true;
-    const loginRole = state.loginRole;
-    const credentials = loginRole === "teacher"
-      ? client.signInTeacher($("#login-email").value.trim(), $("#login-password").value)
-      : client.signInStudent($("#login-email").value.trim(), $("#login-password").value);
-    credentials
-      .catch((error) => notify(client.getErrorMessage(error)))
-      .finally(() => {
-        if (submit?.isConnected) submit.disabled = false;
-      });
+    state.sessionActive = true;
+    state.role = "student";
+    state.currentStudentId = student.id;
+    state.page = "home";
+    save();
+    render();
     return;
   }
   if (event.target.id === "profile-form") {
     event.preventDefault();
     const data = new FormData(event.target);
-    const client = window.ItqanFirebase;
-    const form = event.target;
-    const submit = $('button[type="submit"]', form);
-    if (!client) {
-      notify("خدمة الحساب غير متاحة.");
+    const name = String(data.get("name") || "").trim();
+    if (!name || name.length > 80) {
+      notify("أدخل اسمًا صحيحًا لا يتجاوز 80 حرفًا.");
       return;
     }
-    if (submit) submit.disabled = true;
-    client.updateMyProfile({
-      name: String(data.get("name") || "").trim(),
-      specialization: String(data.get("specialization") || "").trim(),
-    })
-      .then((profile) => {
-        if (state.role === "teacher") Object.assign(state.teacher, profile);
-        else if (currentStudent()) currentStudent().name = profile.name;
-        render();
-        notify("تم حفظ بيانات الملف الشخصي.");
-      })
-      .catch((error) => notify(client.getErrorMessage(error)))
-      .finally(() => {
-        if (submit?.isConnected) submit.disabled = false;
-      });
+    const specialization = String(data.get("specialization") || "").trim();
+    if (state.role === "teacher") {
+      if (specialization.length > 100) {
+        notify("التخصص أطول من الحد المسموح.");
+        return;
+      }
+      Object.assign(state.teacher, { name, specialization });
+    } else if (currentStudent()) {
+      currentStudent().name = name;
+    }
+    save();
+    render();
+    notify("تم حفظ بيانات الملف الشخصي.");
     return;
   }
 });

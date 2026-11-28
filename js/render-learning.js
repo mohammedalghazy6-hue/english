@@ -15,9 +15,12 @@ function renderShell() {
     </a>`;
   $("#role-switcher").innerHTML = "";
   $("#role-switcher").hidden = true;
-  $("#logout-label").textContent = state.authenticated ? "تسجيل الخروج" : "تسجيل الدخول";
+  $("#menu-button").hidden = !state.sessionActive;
+  $("#notification-button").hidden = !state.sessionActive;
+  $(".user-chip").hidden = !state.sessionActive;
+  $("#logout-label").textContent = state.sessionActive ? "تغيير المستخدم" : "اختيار المستخدم";
   $("#page-title").textContent = PAGE_TITLES[state.page] || "الدورة التدريبية";
-  $("#top-name").textContent = state.role === "teacher" || state.authenticated ? userName() : "";
+  $("#top-name").textContent = state.sessionActive ? userName() : "";
   $("#top-avatar").outerHTML = avatarMarkup(currentUser(), "avatar-small").replace("<span ", '<span id="top-avatar" ').replace("<img ", '<img id="top-avatar" ');
 }
 
@@ -26,7 +29,7 @@ function pageHeading(title, description, action = "") {
 }
 
 function demoNote() {
-  return `<div class="demo-note" role="status">${cloudStorageNoticeContent()}</div>`;
+  return `<div class="demo-note" role="status">تُحفظ البيانات على هذا الجهاز والمتصفح فقط، ولا تتم مزامنتها مع خادم.</div>`;
 }
 
 function getTaskStatus(task) {
