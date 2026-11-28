@@ -260,21 +260,22 @@ async function initializeItqanFirebase() {
           throw new Error("طريقة الدخول لا تطابق نوع هذا الحساب.");
         }
 
-        let students = [];
+        let studentsPromise = Promise.resolve([]);
         if (profile.role === "teacher") {
           authPhase = "تحميل قائمة الطلاب";
-          const teacherStudents = await firestoreSdk.getDocs(firestoreSdk.query(
+          studentsPromise = firestoreSdk.getDocs(firestoreSdk.query(
             firestoreSdk.collection(db, "users"),
             firestoreSdk.where("createdBy", "==", user.uid),
             firestoreSdk.where("role", "==", "student"),
-          ));
-          students = teacherStudents.docs
-            .map((snapshot) => ({ id: snapshot.id, ...snapshot.data() }))
-            .filter((student) => student.role === "student");
+          )).then((teacherStudents) => teacherStudents.docs
+              .map((snapshot) => ({ id: snapshot.id, ...snapshot.data() }))
+              .filter((student) => student.role === "student"));
         }
-        if (stateRevision !== authStateRevision || auth.currentUser?.uid !== user.uid) return;
         authPhase = "تحميل بيانات الصف";
-        const classData = await window.ItqanFirebase.loadClassData(user, profile, students);
+        const [students, classData] = await Promise.all([
+          studentsPromise,
+          window.ItqanFirebase.loadClassData(user, profile, studentsPromise),
+        ]);
         if (stateRevision !== authStateRevision || auth.currentUser?.uid !== user.uid) return;
         pendingStudentName = "";
         window.itqanFirebaseAuthError = "";

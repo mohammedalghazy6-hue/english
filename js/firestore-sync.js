@@ -377,9 +377,16 @@ export function createItqanCloudStore(db, firestoreSdk) {
 
   async function loadRecordCollection(ownerId, collectionName, options = {}) {
     const recordsRef = collection(db, "classrooms", ownerId, collectionName);
-    const documents = options.documents || (options.studentOnly
-      ? (await getDocs(query(recordsRef, where("publishAt", "<=", Timestamp.fromMillis(Date.now() - 60_000)))).docs)
-      : (await getDocs(recordsRef)).docs);
+    let documents = options.documents;
+    if (!documents) {
+      const recordsQuery = options.studentOnly
+        ? query(recordsRef, where("publishAt", "<=", Timestamp.fromMillis(Date.now() - 60_000)))
+        : recordsRef;
+      documents = (await getDocs(recordsQuery)).docs;
+    }
+    if (!Array.isArray(documents)) {
+      throw new Error(`تعذر قراءة سجلات Firestore في classrooms/${ownerId}/${collectionName}.`);
+    }
     knownRecordIds.set(recordsRef.path, new Set(documents.map((item) => item.id)));
     const records = [];
     for (let offset = 0; offset < documents.length; offset += CLOUD_RECORD_CONCURRENCY) {
@@ -402,7 +409,7 @@ export function createItqanCloudStore(db, firestoreSdk) {
     return parsed;
   }
 
-  async function loadClassData(user, profile, students) {
+  async function loadClassData(user, profile, studentsResult) {
     const ownerId = profile.role === "teacher" ? user.uid : profile.createdBy;
     if (typeof ownerId !== "string" || !ownerId) throw new Error("لا توجد مساحة صف مرتبطة بهذا الحساب.");
     if (activeUserId && (activeUserId !== user.uid || activeClassOwnerId !== ownerId || activeRole !== profile.role)) {
@@ -414,20 +421,19 @@ export function createItqanCloudStore(db, firestoreSdk) {
     checksumCache.clear();
     knownRecordIds.clear();
 
-    const [contentRecords, publicConfigRef, teacherConfigRef, migrationRef] = await Promise.all([
+    const [contentRecords, publicConfigRef, teacherConfigRef, migrationRef, gradeDocs, workDocs] = await Promise.all([
       loadRecordCollection(ownerId, "content", { studentOnly: profile.role === "student" }),
       getDoc(storageRef(ownerId, "configuration", "public")),
       profile.role === "teacher" ? getDoc(storageRef(ownerId, "configuration", "teacher")) : Promise.resolve(null),
       profile.role === "teacher" ? getDoc(storageRef(ownerId, "configuration", "migration")) : Promise.resolve(null),
+      profile.role === "teacher" ? getDocs(collection(db, "classrooms", ownerId, "grades")) : Promise.resolve(null),
+      profile.role === "teacher" ? getDocs(collection(db, "classrooms", ownerId, "studentWork")) : Promise.resolve(null),
     ]);
 
+    const students = await studentsResult;
     let teacherGradeDocuments = [];
     let teacherWorkDocuments = [];
     if (profile.role === "teacher") {
-      const [gradeDocs, workDocs] = await Promise.all([
-        getDocs(collection(db, "classrooms", ownerId, "grades")),
-        getDocs(collection(db, "classrooms", ownerId, "studentWork")),
-      ]);
       const currentStudentIds = new Set(students.map((student) => student.id));
       const staleDocuments = [...gradeDocs.docs, ...workDocs.docs]
         .filter((snapshot) => !currentStudentIds.has(snapshot.id));
@@ -469,6 +475,17 @@ export function createItqanCloudStore(db, firestoreSdk) {
       }
     }
 
+    const [publicConfig, teacherConfig, teacherRecords] = await Promise.all([
+      publicConfigRef.exists() ? readPayloadRecord(publicConfigRef) : Promise.resolve(null),
+      teacherConfigRef?.exists() ? readPayloadRecord(teacherConfigRef) : Promise.resolve(null),
+      profile.role === "teacher"
+        ? Promise.all([
+            loadRecordCollection(ownerId, "grades", { documents: teacherGradeDocuments }),
+            loadRecordCollection(ownerId, "studentWork", { documents: teacherWorkDocuments }),
+          ])
+        : Promise.resolve(null),
+    ]);
+
     const result = emptyClassData();
     contentRecords.forEach(({ metadata, payload }) => {
       if (metadata.kind === "lesson") result.lessons.push(payload);
@@ -477,14 +494,11 @@ export function createItqanCloudStore(db, firestoreSdk) {
       else if (metadata.kind === "question") result.questions.push(payload);
       else throw new Error(`نوع محتوى غير معروف في Firestore: ${metadata.kind || "غير محدد"}.`);
     });
-    if (publicConfigRef.exists()) Object.assign(result, await readPayloadRecord(publicConfigRef));
-    if (teacherConfigRef?.exists()) Object.assign(result, await readPayloadRecord(teacherConfigRef));
+    if (publicConfig) Object.assign(result, publicConfig);
+    if (teacherConfig) Object.assign(result, teacherConfig);
 
     if (profile.role === "teacher") {
-      const [gradeRecords, workRecords] = await Promise.all([
-        loadRecordCollection(ownerId, "grades", { documents: teacherGradeDocuments }),
-        loadRecordCollection(ownerId, "studentWork", { documents: teacherWorkDocuments }),
-      ]);
+      const [gradeRecords, workRecords] = teacherRecords;
       const studentIds = new Set(students.map((student) => student.id));
       gradeRecords.forEach(({ metadata, payload }) => {
         if (studentIds.has(metadata.studentId)) result.scores[metadata.studentId] = payload.scores || [];
