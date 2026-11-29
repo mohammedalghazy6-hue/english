@@ -1,0 +1,3164 @@
+var __defProp = Object.defineProperty;
+var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
+
+// src/worker.js
+var ALLOWED_ORIGINS = /* @__PURE__ */ new Set([
+  "https://mohammedalghazy6-hue.github.io",
+  "https://mhmdalghazy94-sketch.github.io",
+  "http://127.0.0.1:8000",
+  "http://localhost:8000"
+]);
+function apiStatusCode(status) {
+  if (status === 400) return "VALIDATION_ERROR";
+  if (status === 401) return "UNAUTHENTICATED";
+  if (status === 403) return "FORBIDDEN";
+  if (status === 404) return "NOT_FOUND";
+  if (status === 409) return "CONFLICT";
+  if (status === 413) return "PAYLOAD_TOO_LARGE";
+  if (status === 415) return "UNSUPPORTED_MEDIA_TYPE";
+  if (status === 429) return "RATE_LIMITED";
+  if (status >= 500) return "INTERNAL_ERROR";
+  return "REQUEST_FAILED";
+}
+__name(apiStatusCode, "apiStatusCode");
+var json = /* @__PURE__ */ __name((body, status = 200, headers = {}) => {
+  let envelope = body;
+  if (status >= 400 && body && typeof body.error === "string") {
+    envelope = {
+      success: false,
+      ok: false,
+      error: {
+        code: apiStatusCode(status),
+        message: body.error
+      }
+    };
+  } else if (status >= 200 && status < 300 && body && typeof body === "object" && !Array.isArray(body)) {
+    envelope = {
+      success: body.success ?? true,
+      ok: body.ok ?? true,
+      ...body
+    };
+  }
+  return new Response(JSON.stringify(envelope), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+      "referrer-policy": "no-referrer",
+      ...headers
+    }
+  });
+}, "json");
+function csvCell(value) {
+  let text = String(value ?? "");
+  if (/^[\s]*[=+\-@]/.test(text)) text = `'${text}`;
+  return `"${text.replaceAll('"', '""')}"`;
+}
+__name(csvCell, "csvCell");
+function corsHeaders(request) {
+  const origin = request.headers.get("Origin") || "";
+  if (!ALLOWED_ORIGINS.has(origin)) return {};
+  return {
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Credentials": "true",
+    "Access-Control-Allow-Headers": "Content-Type, X-Itqan-Client, X-Itqan-Filename",
+    "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+    "Vary": "Origin"
+  };
+}
+__name(corsHeaders, "corsHeaders");
+function bytesToBase64(bytes) {
+  let value = "";
+  for (const byte of bytes) value += String.fromCharCode(byte);
+  return btoa(value);
+}
+__name(bytesToBase64, "bytesToBase64");
+function base64ToBytes(value) {
+  const binary = atob(value);
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+__name(base64ToBytes, "base64ToBytes");
+function randomId(prefix = "") {
+  return prefix + crypto.randomUUID();
+}
+__name(randomId, "randomId");
+function parsePagination(url, defaultLimit = 50) {
+  const rawPage = Number(url.searchParams.get("page") || 1);
+  const rawLimit = Number(url.searchParams.get("limit") || defaultLimit);
+  const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1;
+  const limit = Number.isInteger(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : defaultLimit;
+  return { page, limit, offset: (page - 1) * limit };
+}
+__name(parsePagination, "parsePagination");
+function paginationMeta(total, page, limit) {
+  const safeTotal = Math.max(0, Number(total || 0));
+  const totalPages = Math.ceil(safeTotal / limit);
+  return {
+    page,
+    limit,
+    total: safeTotal,
+    totalPages,
+    hasNext: page < totalPages,
+    hasPrevious: page > 1
+  };
+}
+__name(paginationMeta, "paginationMeta");
+async function checkApiRateLimit(env, request, scope, limit) {
+  try {
+    const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "local";
+    const keyHash = await sha256(`${scope}|${ip}`);
+    const windowStart = new Date(Math.floor(Date.now() / 6e4) * 6e4).toISOString();
+    const row = await env.DB.prepare(`
+    INSERT INTO api_request_limits (key_hash, scope, window_start, request_count)
+    VALUES (?, ?, ?, 1)
+    ON CONFLICT(key_hash, scope, window_start)
+    DO UPDATE SET request_count = api_request_limits.request_count + 1,
+                  updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+    RETURNING request_count
+    `).bind(keyHash, scope, windowStart).first();
+    if (Number(row?.request_count || 0) > limit) return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+__name(checkApiRateLimit, "checkApiRateLimit");
+function lessonContentParts(content) {
+  return String(content || "").split(/<!--\s*lesson-page-break\s*-->/i).map((part) => part.trim()).filter(Boolean);
+}
+__name(lessonContentParts, "lessonContentParts");
+function normalizedAnswerText(value) {
+  return String(value || "").normalize("NFKC").toLocaleLowerCase("ar").replace(/[إأآا]/g, "\u0627").replace(/[ىي]/g, "\u064A").replace(/[ة]/g, "\u0647").replace(/\s+/g, " ").replace(/[.?!،؛,:;]+/g, "").trim();
+}
+__name(normalizedAnswerText, "normalizedAnswerText");
+function inspectMediaSignature(bytes, declaredType) {
+  const data = new Uint8Array(bytes);
+  const first = /* @__PURE__ */ __name((count) => Array.from(data.slice(0, count)), "first");
+  if (declaredType.startsWith("image/")) {
+    if (declaredType === "image/png") return first(8).join(",") === "137,80,78,71,13,10,26,10";
+    if (declaredType === "image/jpeg") return data[0] === 255 && data[1] === 216 && data[2] === 255;
+    if (declaredType === "image/gif") return String.fromCharCode(...first(6)).startsWith("GIF");
+    if (declaredType === "image/webp") return String.fromCharCode(...first(4)) === "RIFF" && String.fromCharCode(...data.slice(8, 12)) === "WEBP";
+  }
+  if (declaredType === "application/pdf") return String.fromCharCode(...first(5)) === "%PDF-";
+  if (declaredType.startsWith("audio/")) return data.length >= 12;
+  if (declaredType.startsWith("video/")) return data.length >= 12;
+  if (declaredType === "text/plain") return true;
+  if ([
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  ].includes(declaredType)) {
+    return data.length >= 4;
+  }
+  return false;
+}
+__name(inspectMediaSignature, "inspectMediaSignature");
+function normalizeLessonBlocks(value) {
+  if (value === void 0) return { blocks: null };
+  if (!Array.isArray(value) || value.length > 250) {
+    return { error: "blocks must be an array with no more than 250 entries" };
+  }
+  const blocks = [];
+  for (const [index, item] of value.entries()) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return { error: "Each lesson block must be an object" };
+    }
+    if (item.type === "vocabulary") {
+      const word = String(item.word || "").trim();
+      const translation = String(item.translation || "").trim();
+      if (!word || !translation || word.length > 200 || translation.length > 500) {
+        return { error: "Vocabulary entries need a word and translation within the allowed limits" };
+      }
+      blocks.push({ type: "vocabulary", content: { word, translation }, sortOrder: index });
+      continue;
+    }
+    if (item.type === "flashcard") {
+      const front = String(item.front || "").trim();
+      const back = String(item.back || "").trim();
+      if (!front || !back || front.length > 500 || back.length > 1e3) {
+        return { error: "Flashcards need front and back text within the allowed limits" };
+      }
+      blocks.push({ type: "flashcard", content: { front, back }, sortOrder: index });
+      continue;
+    }
+    return { error: "Unsupported lesson block type" };
+  }
+  return { blocks };
+}
+__name(normalizeLessonBlocks, "normalizeLessonBlocks");
+function normalizeExternalLessonResources(value) {
+  if (value === void 0) return { resources: null };
+  if (!Array.isArray(value) || value.length > 50) {
+    return { error: "resources must be an array with no more than 50 entries" };
+  }
+  const resources = [];
+  for (const resource of value) {
+    if (!resource || typeof resource !== "object" || Array.isArray(resource)) {
+      return { error: "Each external resource must be an object" };
+    }
+    const name = String(resource.name || "").trim();
+    if (!["link", "video"].includes(resource.type)) {
+      return { error: "External resource type must be link or video" };
+    }
+    const resourceType = resource.type;
+    const url = String(resource.url || "").trim();
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(url);
+    } catch {
+      return { error: "Resource URLs must be valid HTTP or HTTPS links" };
+    }
+    if (!name || name.length > 200 || url.length > 2048 || !["http:", "https:"].includes(parsedUrl.protocol)) {
+      return { error: "External resources need a valid name and HTTP or HTTPS URL" };
+    }
+    resources.push({ name, resourceType, url });
+  }
+  return { resources };
+}
+__name(normalizeExternalLessonResources, "normalizeExternalLessonResources");
+async function sha256(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return bytesToBase64(new Uint8Array(digest));
+}
+__name(sha256, "sha256");
+async function hashSecret(secret) {
+  const iterations = 1e5;
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const derived = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
+    keyMaterial,
+    256
+  );
+  return `pbkdf2$${iterations}$${bytesToBase64(salt)}$${bytesToBase64(new Uint8Array(derived))}`;
+}
+__name(hashSecret, "hashSecret");
+async function verifySecret(secret, storedHash) {
+  const [algorithm, iterationText, saltText, expectedText] = storedHash.split("$");
+  if (algorithm !== "pbkdf2") return false;
+  const iterations = Number(iterationText);
+  if (!Number.isSafeInteger(iterations) || iterations !== 1e5) return false;
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const derived = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: base64ToBytes(saltText), iterations, hash: "SHA-256" },
+    keyMaterial,
+    256
+  );
+  const actual = bytesToBase64(new Uint8Array(derived));
+  const expected = base64ToBytes(expectedText);
+  const actualBytes = base64ToBytes(actual);
+  if (actualBytes.length !== expected.length) return false;
+  let difference = 0;
+  for (let index = 0; index < expected.length; index += 1) difference |= actualBytes[index] ^ expected[index];
+  return difference === 0;
+}
+__name(verifySecret, "verifySecret");
+function getSessionToken(request) {
+  const cookie = request.headers.get("Cookie") || "";
+  const match = cookie.match(/(?:^|;\s*)itqan_session=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : "";
+}
+__name(getSessionToken, "getSessionToken");
+async function getSession(env, request) {
+  const token = getSessionToken(request);
+  if (!token) return null;
+  const sessionHash = await sha256(token);
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const teacher = await env.DB.prepare(`
+    SELECT ts.id AS session_id, ts.teacher_id AS user_id, 'teacher' AS role,
+           t.name, t.email, t.specialization, t.avatar_url, t.active
+    FROM teacher_sessions ts
+    JOIN teachers t ON t.id = ts.teacher_id
+    WHERE ts.session_hash = ? AND ts.revoked_at IS NULL AND ts.expires_at > ?
+  `).bind(sessionHash, now).first();
+  if (teacher?.active) return teacher;
+  const student = await env.DB.prepare(`
+    SELECT ss.id AS session_id, ss.student_id AS user_id, 'student' AS role,
+           s.name, s.stage, s.level, s.teacher_id, s.active
+    FROM student_sessions ss
+    JOIN students s ON s.id = ss.student_id
+    WHERE ss.session_hash = ? AND ss.revoked_at IS NULL AND ss.expires_at > ?
+  `).bind(sessionHash, now).first();
+  return student?.active ? student : null;
+}
+__name(getSession, "getSession");
+function validateOrigin(request) {
+  const origin = request.headers.get("Origin");
+  if (!origin) return true;
+  return ALLOWED_ORIGINS.has(origin);
+}
+__name(validateOrigin, "validateOrigin");
+function validateMutation(request) {
+  if (!["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) return true;
+  return validateOrigin(request) && request.headers.get("X-Itqan-Client") === "1";
+}
+__name(validateMutation, "validateMutation");
+async function readJson(request) {
+  const contentLength = Number(request.headers.get("Content-Length") || 0);
+  if (contentLength > 12 * 1024 * 1024) throw new Error("PAYLOAD_TOO_LARGE");
+  const value = await request.json();
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_JSON");
+  return value;
+}
+__name(readJson, "readJson");
+async function recordLoginAttempt(env, accountKey, role, successful, request) {
+  const ip = request.headers.get("CF-Connecting-IP") || "";
+  await env.DB.prepare(
+    "INSERT INTO login_attempts (id, account_key, role, ip_hash, successful) VALUES (?, ?, ?, ?, ?)"
+  ).bind(randomId("login-"), accountKey.toLowerCase(), role, ip ? await sha256(ip) : null, successful ? 1 : 0).run();
+}
+__name(recordLoginAttempt, "recordLoginAttempt");
+async function loginBlocked(env, accountKey, role, request) {
+  const since = new Date(Date.now() - 15 * 60 * 1e3).toISOString();
+  const account = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM login_attempts WHERE account_key = ? AND role = ? AND successful = 0 AND created_at > ?"
+  ).bind(accountKey.toLowerCase(), role, since).first();
+  if (Number(account?.count || 0) >= 5) return true;
+  const ip = request.headers.get("CF-Connecting-IP") || "";
+  if (!ip) return false;
+  const ipHash = await sha256(ip);
+  const byIp = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM login_attempts WHERE ip_hash = ? AND successful = 0 AND created_at > ?"
+  ).bind(ipHash, since).first();
+  return Number(byIp?.count || 0) >= 20;
+}
+__name(loginBlocked, "loginBlocked");
+function sessionCookie(token, maxAge, secure = true) {
+  const securePart = secure ? " Secure;" : "";
+  return `itqan_session=${encodeURIComponent(token)}; HttpOnly;${securePart} SameSite=None; Path=/; Max-Age=${maxAge}`;
+}
+__name(sessionCookie, "sessionCookie");
+async function createSession(env, role, userId) {
+  const token = bytesToBase64(crypto.getRandomValues(new Uint8Array(32))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  const hash = await sha256(token);
+  const expires = new Date(Date.now() + 12 * 60 * 60 * 1e3).toISOString();
+  const id = randomId(`${role}-session-`);
+  if (role === "teacher") {
+    await env.DB.prepare(
+      "INSERT INTO teacher_sessions (id, teacher_id, session_hash, expires_at) VALUES (?, ?, ?, ?)"
+    ).bind(id, userId, hash, expires).run();
+  } else {
+    await env.DB.prepare(
+      "INSERT INTO student_sessions (id, student_id, session_hash, expires_at) VALUES (?, ?, ?, ?)"
+    ).bind(id, userId, hash, expires).run();
+  }
+  return { token, expires, maxAge: 43200 };
+}
+__name(createSession, "createSession");
+async function handleOptions(request) {
+  return new Response(null, { status: 204, headers: corsHeaders(request) });
+}
+__name(handleOptions, "handleOptions");
+var worker_default = {
+  async fetch(request, env) {
+    const cors = corsHeaders(request);
+    if (request.method === "OPTIONS") return handleOptions(request);
+    const url = new URL(request.url);
+    if (!validateMutation(request)) return json({ error: "Origin or request header not allowed" }, 403, cors);
+    const rateScope = url.pathname.startsWith("/api/auth/") ? "auth" : ["POST", "PUT", "PATCH", "DELETE"].includes(request.method) ? "mutation" : "read";
+    const rateLimit = rateScope === "auth" ? 20 : rateScope === "mutation" ? 120 : 300;
+    if (!await checkApiRateLimit(env, request, rateScope, rateLimit)) {
+      return json({ error: "Too many requests. Try again later." }, 429, {
+        ...cors,
+        "Retry-After": "60"
+      });
+    }
+    const publicAuthRoutes = [
+      "/api/auth/bootstrap-teacher",
+      "/api/auth/teacher/login",
+      "/api/auth/student/login"
+    ];
+    if (url.pathname.startsWith("/api/") && url.pathname !== "/api/health" && !publicAuthRoutes.includes(url.pathname) && !getSessionToken(request)) {
+      return json({ error: "Authentication required" }, 401, cors);
+    }
+    try {
+      if (url.pathname === "/api/health" && request.method === "GET") {
+        return json({ ok: true, service: "itqan-api" }, 200, cors);
+      }
+      if (url.pathname === "/api/auth/bootstrap-teacher" && request.method === "POST") {
+        const body = await readJson(request);
+        const email = String(body.email || "").trim().toLowerCase();
+        const password = String(body.password || "");
+        const name = String(body.name || "").trim();
+        if (!email || !email.includes("@") || password.length < 12 || password.length > 128 || !name) {
+          return json({ error: "Valid name, email and a 12- to 128-character password are required" }, 400, cors);
+        }
+        const id = randomId("teacher-");
+        const inserted = await env.DB.prepare(`
+          INSERT INTO teachers (id, role_id, email, password_hash, name, specialization)
+          SELECT ?, 1, ?, ?, ?, ?
+          WHERE NOT EXISTS (SELECT 1 FROM teachers)
+        `).bind(id, email, await hashSecret(password), name, String(body.specialization || "").trim()).run();
+        if (!inserted.meta?.changes) return json({ error: "Teacher already exists" }, 409, cors);
+        const session = await createSession(env, "teacher", id);
+        return json({ ok: true, user: { id, role: "teacher", name, email, specialization: "" } }, 201, {
+          ...cors,
+          "Set-Cookie": sessionCookie(session.token, session.maxAge, new URL(request.url).protocol === "https:")
+        });
+      }
+      if (url.pathname === "/api/auth/teacher/login" && request.method === "POST") {
+        const body = await readJson(request);
+        const email = String(body.email || "").trim().toLowerCase();
+        const password = String(body.password || "");
+        if (!email || !password || password.length > 128) return json({ error: "Valid email and password are required" }, 400, cors);
+        if (await loginBlocked(env, email, "teacher", request)) {
+          return json({ error: "Too many failed attempts. Try again later." }, 429, cors);
+        }
+        const teacher = await env.DB.prepare(
+          "SELECT id, name, email, specialization, avatar_url, password_hash, active FROM teachers WHERE email = ?"
+        ).bind(email).first();
+        const valid = teacher?.active && await verifySecret(password, teacher.password_hash);
+        await recordLoginAttempt(env, email, "teacher", Boolean(valid), request);
+        if (!valid) return json({ error: "Invalid login" }, 401, cors);
+        const session = await createSession(env, "teacher", teacher.id);
+        return json({ ok: true, user: { id: teacher.id, role: "teacher", name: teacher.name, email: teacher.email, specialization: teacher.specialization || "", avatar_url: teacher.avatar_url || "" } }, 200, {
+          ...cors,
+          "Set-Cookie": sessionCookie(session.token, session.maxAge, new URL(request.url).protocol === "https:")
+        });
+      }
+      if (url.pathname === "/api/auth/student/login" && request.method === "POST") {
+        const body = await readJson(request);
+        const name = String(body.name || "").trim();
+        const code = String(body.code || "");
+        if (!name || !code || code.length > 64) return json({ error: "Valid name and login code are required" }, 400, cors);
+        if (await loginBlocked(env, name, "student", request)) {
+          return json({ error: "Too many failed attempts. Try again later." }, 429, cors);
+        }
+        const candidates = await env.DB.prepare(
+          "SELECT id, name, stage, level, teacher_id, login_code_hash, active FROM students WHERE name = ? COLLATE NOCASE"
+        ).bind(name).all();
+        let student = null;
+        for (const candidate of candidates.results || []) {
+          if (candidate.active && await verifySecret(code, candidate.login_code_hash)) {
+            student = candidate;
+            break;
+          }
+        }
+        await recordLoginAttempt(env, name, "student", Boolean(student), request);
+        if (!student) return json({ error: "Invalid login" }, 401, cors);
+        const session = await createSession(env, "student", student.id);
+        return json({ ok: true, user: { id: student.id, role: "student", name: student.name, stage: student.stage || "", level: student.level || "" } }, 200, {
+          ...cors,
+          "Set-Cookie": sessionCookie(session.token, session.maxAge, new URL(request.url).protocol === "https:")
+        });
+      }
+      if (url.pathname === "/api/auth/me" && request.method === "GET") {
+        const session = await getSession(env, request);
+        return session ? json({
+          authenticated: true,
+          user: session.role === "teacher" ? {
+            id: session.user_id,
+            role: session.role,
+            name: session.name,
+            email: session.email,
+            specialization: session.specialization || "",
+            avatar_url: session.avatar_url || ""
+          } : {
+            id: session.user_id,
+            role: session.role,
+            name: session.name,
+            stage: session.stage || "",
+            level: session.level || ""
+          }
+        }, 200, cors) : json({ authenticated: false }, 401, cors);
+      }
+      if (url.pathname === "/api/auth/profile" && request.method === "PATCH") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const name = String(body.name || "").trim();
+        const specialization = String(body.specialization || "").trim();
+        if (!name || name.length > 80 || specialization.length > 100) {
+          return json({ error: "A name (up to 80 characters) and specialization (up to 100 characters) are required" }, 400, cors);
+        }
+        let avatarUrl;
+        if (body.avatarUrl !== void 0) {
+          avatarUrl = String(body.avatarUrl || "").trim() || null;
+          if (avatarUrl) {
+            let parsed;
+            try {
+              parsed = new URL(avatarUrl, request.url);
+            } catch {
+              return json({ error: "Invalid avatar URL" }, 400, cors);
+            }
+            const mediaId = parsed.pathname.startsWith("/api/media/") ? decodeURIComponent(parsed.pathname.slice("/api/media/".length)) : "";
+            if (parsed.origin !== new URL(request.url).origin || parsed.search || parsed.hash || !mediaId) {
+              return json({ error: "Avatar must reference an uploaded media file" }, 400, cors);
+            }
+            const media = await env.DB.prepare("SELECT id FROM media WHERE id = ? AND teacher_id = ? AND mime_type LIKE 'image/%'").bind(mediaId, session.user_id).first();
+            if (!media) return json({ error: "Avatar media not found" }, 404, cors);
+            avatarUrl = `/api/media/${encodeURIComponent(mediaId)}`;
+          }
+        }
+        const fields = ["name = ?", "specialization = ?", "updated_at = ?"];
+        const values = [name, specialization || null, (/* @__PURE__ */ new Date()).toISOString()];
+        if (avatarUrl !== void 0) {
+          fields.splice(2, 0, "avatar_url = ?");
+          values.splice(2, 0, avatarUrl);
+        }
+        values.push(session.user_id);
+        await env.DB.prepare(`UPDATE teachers SET ${fields.join(", ")} WHERE id = ?`).bind(...values).run();
+        return json({ ok: true, profile: { name, specialization, ...avatarUrl !== void 0 ? { avatarUrl } : {} } }, 200, cors);
+      }
+      if (url.pathname === "/api/auth/logout" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (session) {
+          await env.DB.prepare(
+            session.role === "teacher" ? "UPDATE teacher_sessions SET revoked_at = ? WHERE id = ?" : "UPDATE student_sessions SET revoked_at = ? WHERE id = ?"
+          ).bind((/* @__PURE__ */ new Date()).toISOString(), session.session_id).run();
+        }
+        const logoutSecure = new URL(request.url).protocol === "https:";
+        return json({ ok: true }, 200, { ...cors, "Set-Cookie": `itqan_session=; HttpOnly;${logoutSecure ? " Secure;" : ""} SameSite=None; Path=/; Max-Age=0` });
+      }
+      if (url.pathname === "/api/auth/password/change" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const currentPassword = String(body.currentPassword || "");
+        const newPassword = String(body.newPassword || "");
+        if (newPassword.length < 12 || newPassword.length > 128) return json({ error: "New password must contain 12 to 128 characters" }, 400, cors);
+        const teacher = await env.DB.prepare(
+          "SELECT password_hash FROM teachers WHERE id = ?"
+        ).bind(session.user_id).first();
+        if (!teacher || !await verifySecret(currentPassword, teacher.password_hash)) {
+          return json({ error: "Current password is incorrect" }, 401, cors);
+        }
+        await env.DB.batch([
+          env.DB.prepare("UPDATE teachers SET password_hash = ?, updated_at = ? WHERE id = ?").bind(await hashSecret(newPassword), (/* @__PURE__ */ new Date()).toISOString(), session.user_id),
+          env.DB.prepare("UPDATE teacher_sessions SET revoked_at = ? WHERE teacher_id = ? AND revoked_at IS NULL").bind((/* @__PURE__ */ new Date()).toISOString(), session.user_id)
+        ]);
+        return json({ ok: true }, 200, cors);
+      }
+      if (url.pathname === "/api/auth/student/code/change" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "student") return json({ error: "Student authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const currentCode = String(body.currentCode || "");
+        const newCode = String(body.newCode || "");
+        if (newCode.length < 6 || newCode.length > 64) {
+          return json({ error: "New login code must contain 6 to 64 characters" }, 400, cors);
+        }
+        const student = await env.DB.prepare("SELECT login_code_hash FROM students WHERE id = ? AND active = 1").bind(session.user_id).first();
+        if (!student || !await verifySecret(currentCode, student.login_code_hash)) {
+          return json({ error: "Current login code is incorrect" }, 401, cors);
+        }
+        const now = (/* @__PURE__ */ new Date()).toISOString();
+        await env.DB.batch([
+          env.DB.prepare("UPDATE students SET login_code_hash = ?, updated_at = ? WHERE id = ?").bind(await hashSecret(newCode), now, session.user_id),
+          env.DB.prepare("UPDATE student_sessions SET revoked_at = ? WHERE student_id = ? AND revoked_at IS NULL").bind(now, session.user_id)
+        ]);
+        return json({ ok: true }, 200, {
+          ...cors,
+          "Set-Cookie": `itqan_session=; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=0`
+        });
+      }
+      if (url.pathname === "/api/migration/import" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const state = body.state && typeof body.state === "object" ? body.state : body;
+        if (!state || typeof state !== "object") return json({ error: "Invalid migration payload" }, 400, cors);
+        const studentMap = /* @__PURE__ */ new Map();
+        const lessonMap = /* @__PURE__ */ new Map();
+        const activityMap = /* @__PURE__ */ new Map();
+        const questionMap = /* @__PURE__ */ new Map();
+        const credentials = [];
+        const statements = [];
+        const addStatements = /* @__PURE__ */ __name(async (items) => {
+          for (let index = 0; index < items.length; index += 100) {
+            await env.DB.batch(items.slice(index, index + 100));
+          }
+        }, "addStatements");
+        for (const localStudent of Array.from(state.students || [])) {
+          if (!localStudent || typeof localStudent !== "object") continue;
+          const name = String(localStudent.name || "").trim();
+          if (!name) continue;
+          const cloudId = randomId("student-");
+          const suppliedCode = body.studentCodes?.[String(localStudent.id || "")];
+          const loginCode = String(suppliedCode || "").trim() || bytesToBase64(crypto.getRandomValues(new Uint8Array(6))).replaceAll("+", "").replaceAll("/", "").replaceAll("=", "").slice(0, 8);
+          studentMap.set(String(localStudent.id || ""), cloudId);
+          credentials.push({ name, loginCode });
+          statements.push(env.DB.prepare(`
+            INSERT INTO students (id, role_id, teacher_id, name, stage, level, login_code_hash, active, can_print)
+            VALUES (?, 2, ?, ?, ?, ?, ?, 1, ?)
+          `).bind(
+            cloudId,
+            session.user_id,
+            name,
+            String(localStudent.stage || "").trim() || null,
+            String(localStudent.level || "").trim() || null,
+            await hashSecret(loginCode),
+            localStudent.canPrint === false ? 0 : 1
+          ));
+        }
+        for (const localLesson of Array.from(state.lessons || [])) {
+          if (!localLesson || typeof localLesson !== "object") continue;
+          const name = String(localLesson.name || "").trim();
+          if (!name) continue;
+          const cloudId = randomId("lesson-");
+          lessonMap.set(String(localLesson.id || ""), cloudId);
+          statements.push(env.DB.prepare(`
+            INSERT INTO lessons (id, teacher_id, name, description, mode, status, publish_at)
+            VALUES (?, ?, ?, ?, 'html', 'published', ?)
+          `).bind(
+            cloudId,
+            session.user_id,
+            name,
+            String(localLesson.description || "").trim() || null,
+            String(localLesson.date || "").trim() || null
+          ));
+          if (typeof localLesson.html === "string" && localLesson.html.trim()) {
+            statements.push(env.DB.prepare(`
+              INSERT INTO lesson_sections (id, lesson_id, title, content_html, sort_order)
+              VALUES (?, ?, ?, ?, 0)
+            `).bind(randomId("section-"), cloudId, name, localLesson.html));
+          }
+        }
+        for (const localQuestion of Array.from(state.questions || [])) {
+          if (!localQuestion || typeof localQuestion !== "object") continue;
+          const prompt = String(localQuestion.prompt || "").trim();
+          if (!prompt) continue;
+          const cloudId = randomId("question-");
+          const baseCode = String(localQuestion.code || localQuestion.id || `Q-${Date.now()}`).trim();
+          let code = baseCode.slice(0, 32);
+          if (code.length < 1) code = `Q-${crypto.randomUUID().slice(0, 8)}`;
+          questionMap.set(String(localQuestion.id || ""), cloudId);
+          const type = localQuestion.type === "\u0635\u062D \u0623\u0648 \u062E\u0637\u0623" ? "true_false" : localQuestion.type === "\u0645\u0632\u0627\u0648\u062C\u0629" ? "matching" : localQuestion.type === "\u0643\u062A\u0627\u0628\u0629 \u062C\u0648\u0627\u0628" || localQuestion.type === "\u0643\u062A\u0627\u0628\u0629 \u0646\u0635" ? "written" : "multiple_choice";
+          statements.push(env.DB.prepare(`
+            INSERT INTO questions (id, teacher_id, code, lesson_id, prompt, type, correct_answer, explanation, alternatives, source_references)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).bind(
+            cloudId,
+            session.user_id,
+            code,
+            lessonMap.get(String(localQuestion.lessonId || "")) || null,
+            prompt,
+            type,
+            String(localQuestion.correct || "").trim() || null,
+            String(localQuestion.explanation || "").trim() || null,
+            String(localQuestion.alternatives || "").trim() || null,
+            String(localQuestion.references || "").trim() || null
+          ));
+          const answers = Array.isArray(localQuestion.answers) ? localQuestion.answers : [];
+          answers.forEach((answer, index) => {
+            const text = String(answer || "").trim();
+            if (!text) return;
+            statements.push(env.DB.prepare(`
+              INSERT INTO question_options (id, question_id, text, is_correct, sort_order)
+              VALUES (?, ?, ?, ?, ?)
+            `).bind(
+              randomId("option-"),
+              cloudId,
+              text,
+              String(localQuestion.correct || "") === text ? 1 : 0,
+              index
+            ));
+          });
+        }
+        const localActivities = [
+          ...Array.from(state.homework || []).map((item) => ({ ...item, kind: "homework" })),
+          ...Array.from(state.exams || []).map((item) => ({ ...item, kind: "exam" }))
+        ];
+        for (const localActivity of localActivities) {
+          if (!localActivity || typeof localActivity !== "object") continue;
+          const name = String(localActivity.name || "").trim();
+          if (!name) continue;
+          const cloudId = randomId("activity-");
+          activityMap.set(String(localActivity.id || ""), cloudId);
+          statements.push(env.DB.prepare(`
+            INSERT INTO activities (id, teacher_id, lesson_id, name, kind, description, status, due_at, max_attempts, total_points)
+            VALUES (?, ?, ?, ?, ?, ?, 'published', ?, ?, 100)
+          `).bind(
+            cloudId,
+            session.user_id,
+            localActivity.lessonId ? lessonMap.get(String(localActivity.lessonId)) || null : null,
+            name,
+            localActivity.kind,
+            String(localActivity.content || "").trim() || null,
+            String(localActivity.endAt || localActivity.date || "").trim() || null,
+            Number.isInteger(localActivity.maxAttempts) && localActivity.maxAttempts > 0 ? localActivity.maxAttempts : 1
+          ));
+        }
+        for (const [activityLocalId, submissions] of Object.entries(state.submissions || {})) {
+          const activityId = activityMap.get(activityLocalId);
+          if (!activityId || !Array.isArray(submissions)) continue;
+          for (const [index, localSubmission] of submissions.entries()) {
+            const studentId = studentMap.get(String(localSubmission.studentId || ""));
+            if (!studentId) continue;
+            const submissionId = randomId("submission-");
+            statements.push(env.DB.prepare(`
+              INSERT INTO submissions (id, activity_id, student_id, attempt_number, status, submitted_at)
+              VALUES (?, ?, ?, ?, 'submitted', ?)
+            `).bind(
+              submissionId,
+              activityId,
+              studentId,
+              index + 1,
+              (/* @__PURE__ */ new Date()).toISOString()
+            ));
+          }
+        }
+        await addStatements(statements);
+        return json({
+          ok: true,
+          migrated: {
+            students: studentMap.size,
+            lessons: lessonMap.size,
+            questions: questionMap.size,
+            activities: activityMap.size
+          },
+          credentials
+        }, 200, cors);
+      }
+      if (url.pathname === "/api/students" && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const { page, limit, offset } = parsePagination(url);
+        const [count, rows] = await env.DB.batch([
+          env.DB.prepare("SELECT COUNT(*) AS count FROM students WHERE teacher_id = ?").bind(session.user_id),
+          env.DB.prepare(`
+          SELECT s.id, s.name, s.stage, s.level, s.active, s.can_print, s.created_at,
+                 (SELECT GROUP_CONCAT(cs.class_id)
+                  FROM class_students cs WHERE cs.student_id = s.id) AS class_ids
+          FROM students s
+          WHERE s.teacher_id = ?
+          ORDER BY s.name
+          LIMIT ? OFFSET ?
+        `).bind(session.user_id, limit, offset)
+        ]);
+        return json({
+          students: (rows.results || []).map((student) => ({
+            ...student,
+            classIds: student.class_ids ? student.class_ids.split(",") : []
+          })),
+          pagination: paginationMeta(count.results?.[0]?.count, page, limit)
+        }, 200, cors);
+      }
+      if (url.pathname.startsWith("/api/students/") && url.pathname.endsWith("/activity") && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const studentId = decodeURIComponent(url.pathname.slice("/api/students/".length, -"/activity".length));
+        const student = await env.DB.prepare(
+          "SELECT id, name FROM students WHERE id = ? AND teacher_id = ?"
+        ).bind(studentId, session.user_id).first();
+        if (!student) return json({ error: "Student not found" }, 404, cors);
+        const [progress, submissions] = await Promise.all([
+          env.DB.prepare(`
+            SELECT l.id AS lesson_id, l.name AS lesson_name, lp.status, lp.progress_percent,
+                   lp.last_page, lp.updated_at
+            FROM lesson_progress lp
+            JOIN lessons l ON l.id = lp.lesson_id
+            WHERE lp.student_id = ? AND l.teacher_id = ?
+            ORDER BY lp.updated_at DESC
+          `).bind(studentId, session.user_id).all(),
+          env.DB.prepare(`
+            SELECT s.id AS submission_id, s.activity_id, a.name AS activity_name, a.kind,
+                   s.attempt_number, s.status, s.submitted_at, g.score, g.max_score, g.graded_at
+            FROM submissions s
+            JOIN activities a ON a.id = s.activity_id
+            LEFT JOIN grades g ON g.submission_id = s.id
+            WHERE s.student_id = ? AND a.teacher_id = ? AND s.status != 'draft'
+            ORDER BY s.submitted_at DESC, s.created_at DESC
+          `).bind(studentId, session.user_id).all()
+        ]);
+        return json({
+          student,
+          lessonProgress: progress.results || [],
+          submissions: submissions.results || []
+        }, 200, cors);
+      }
+      if (url.pathname === "/api/students" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const name = String(body.name || "").trim();
+        const code = String(body.code || "");
+        if (!name || code.length < 6 || code.length > 64) return json({ error: "Name and a 6- to 64-character login code are required" }, 400, cors);
+        const id = randomId("student-");
+        await env.DB.prepare(
+          "INSERT INTO students (id, role_id, teacher_id, name, stage, level, login_code_hash, can_print) VALUES (?, 2, ?, ?, ?, ?, ?, ?)"
+        ).bind(
+          id,
+          session.user_id,
+          name,
+          String(body.stage || "").trim() || null,
+          String(body.level || "").trim() || null,
+          await hashSecret(code),
+          body.canPrint === false ? 0 : 1
+        ).run();
+        return json({ ok: true, student: { id, name } }, 201, cors);
+      }
+      if (url.pathname === "/api/classes" && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session) return json({ error: "Authentication required" }, 401, cors);
+        const { page, limit, offset } = parsePagination(url);
+        if (session.role === "student") {
+          const count2 = await env.DB.prepare(`
+            SELECT COUNT(*) AS count FROM class_students cs
+            JOIN classes c ON c.id = cs.class_id
+            WHERE cs.student_id = ? AND c.teacher_id = ? AND c.active = 1
+          `).bind(session.user_id, session.teacher_id).first();
+          const rows2 = await env.DB.prepare(`
+            SELECT c.id, c.name, c.description
+            FROM classes c
+            JOIN class_students cs ON cs.class_id = c.id
+            WHERE cs.student_id = ? AND c.teacher_id = ? AND c.active = 1
+            ORDER BY c.name
+            LIMIT ? OFFSET ?
+          `).bind(session.user_id, session.teacher_id, limit, offset).all();
+          return json({ classes: rows2.results || [], pagination: paginationMeta(count2?.count, page, limit) }, 200, cors);
+        }
+        const studentId = String(url.searchParams.get("studentId") || "");
+        if (studentId) {
+          const student = await env.DB.prepare("SELECT id FROM students WHERE id = ? AND teacher_id = ?").bind(studentId, session.user_id).first();
+          if (!student) return json({ error: "Student not found" }, 404, cors);
+        }
+        const rows = await env.DB.prepare(
+          `SELECT c.id, c.name, c.description, c.active, c.created_at,
+                  CASE WHEN cs.student_id IS NULL THEN 0 ELSE 1 END AS assigned
+           FROM classes c
+           LEFT JOIN class_students cs ON cs.class_id = c.id AND cs.student_id = ?
+           WHERE c.teacher_id = ? ORDER BY c.name LIMIT ? OFFSET ?`
+        ).bind(studentId || null, session.user_id, limit, offset).all();
+        const count = await env.DB.prepare(
+          "SELECT COUNT(*) AS count FROM classes WHERE teacher_id = ?"
+        ).bind(session.user_id).first();
+        return json({ classes: rows.results || [], pagination: paginationMeta(count?.count, page, limit) }, 200, cors);
+      }
+      if (url.pathname === "/api/classes" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const name = String(body.name || "").trim();
+        if (!name) return json({ error: "Class name is required" }, 400, cors);
+        const id = randomId("class-");
+        await env.DB.prepare(
+          "INSERT INTO classes (id, teacher_id, name, description) VALUES (?, ?, ?, ?)"
+        ).bind(id, session.user_id, name, String(body.description || "").trim() || null).run();
+        if (Array.isArray(body.studentIds)) {
+          const statements = body.studentIds.filter((studentId) => typeof studentId === "string").map((studentId) => env.DB.prepare(
+            "INSERT OR IGNORE INTO class_students (class_id, student_id) SELECT ?, id FROM students WHERE id = ? AND teacher_id = ?"
+          ).bind(id, studentId, session.user_id));
+          if (statements.length) await env.DB.batch(statements);
+        }
+        return json({ ok: true, class: { id, name } }, 201, cors);
+      }
+      if (url.pathname.startsWith("/api/classes/") && ["PATCH", "DELETE"].includes(request.method)) {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const classId = decodeURIComponent(url.pathname.slice("/api/classes/".length));
+        const owned = await env.DB.prepare("SELECT id FROM classes WHERE id = ? AND teacher_id = ?").bind(classId, session.user_id).first();
+        if (!owned) return json({ error: "Class not found" }, 404, cors);
+        if (request.method === "DELETE") {
+          const used = await env.DB.prepare(`
+            SELECT EXISTS(SELECT 1 FROM lesson_classes WHERE class_id = ?)
+                OR EXISTS(SELECT 1 FROM activity_classes WHERE class_id = ?) AS used
+          `).bind(classId, classId).first();
+          if (used?.used) return json({ error: "Remove this class from its lessons and activities before deleting it" }, 409, cors);
+          await env.DB.prepare("DELETE FROM classes WHERE id = ? AND teacher_id = ?").bind(classId, session.user_id).run();
+          return json({ ok: true }, 200, cors);
+        }
+        const body = await readJson(request);
+        const name = body.name === void 0 ? null : String(body.name).trim();
+        if (name !== null && !name) return json({ error: "Class name cannot be empty" }, 400, cors);
+        if (name !== null && name.length > 100) return json({ error: "Class name is too long" }, 400, cors);
+        const active = body.active === void 0 ? null : body.active ? 1 : 0;
+        const description = body.description === void 0 ? void 0 : String(body.description).trim() || null;
+        if (description && description.length > 500) return json({ error: "Class description is too long" }, 400, cors);
+        const fields = [];
+        const values = [];
+        if (name !== null) {
+          fields.push("name = ?");
+          values.push(name);
+        }
+        if (description !== void 0) {
+          fields.push("description = ?");
+          values.push(description);
+        }
+        if (active !== null) {
+          fields.push("active = ?");
+          values.push(active);
+        }
+        if (!fields.length) return json({ error: "No class changes were supplied" }, 400, cors);
+        try {
+          fields.push("updated_at = ?");
+          values.push((/* @__PURE__ */ new Date()).toISOString(), classId, session.user_id);
+          await env.DB.prepare(
+            `UPDATE classes SET ${fields.join(", ")} WHERE id = ? AND teacher_id = ?`
+          ).bind(...values).run();
+        } catch (error) {
+          if (String(error.message).includes("UNIQUE")) return json({ error: "A class with this name already exists" }, 409, cors);
+          throw error;
+        }
+        return json({ ok: true }, 200, cors);
+      }
+      if (url.pathname === "/api/courses" && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session) return json({ error: "Authentication required" }, 401, cors);
+        const { page, limit, offset } = parsePagination(url);
+        const rows = session.role === "teacher" ? await env.DB.prepare(
+          "SELECT id, name, description, status, sort_order, created_at, updated_at FROM courses WHERE teacher_id = ? ORDER BY sort_order, name LIMIT ? OFFSET ?"
+        ).bind(session.user_id, limit, offset).all() : await env.DB.prepare(`
+              SELECT DISTINCT c.id, c.name, c.description, c.status, c.sort_order
+              FROM courses c
+              JOIN lessons l ON l.course_id = c.id AND l.teacher_id = c.teacher_id
+              JOIN students s ON s.id = ? AND s.teacher_id = c.teacher_id
+              WHERE c.status = 'published' AND (
+                l.status = 'published'
+                OR (l.status = 'scheduled' AND l.publish_at IS NOT NULL AND l.publish_at <= ?)
+              ) AND (
+                NOT EXISTS (SELECT 1 FROM lesson_classes lc WHERE lc.lesson_id = l.id)
+                OR EXISTS (
+                  SELECT 1 FROM lesson_classes lc
+                  JOIN classes cl ON cl.id = lc.class_id AND cl.active = 1
+                  JOIN class_students cs ON cs.class_id = lc.class_id AND cs.student_id = s.id
+                  WHERE lc.lesson_id = l.id
+                )
+              )
+              ORDER BY c.sort_order, c.name LIMIT ? OFFSET ?
+            `).bind(session.user_id, (/* @__PURE__ */ new Date()).toISOString(), limit, offset).all();
+        const count = session.role === "teacher" ? await env.DB.prepare("SELECT COUNT(*) AS count FROM courses WHERE teacher_id = ?").bind(session.user_id).first() : { count: (rows.results || []).length };
+        return json({ courses: rows.results || [], pagination: paginationMeta(count?.count, page, limit) }, 200, cors);
+      }
+      if (url.pathname === "/api/courses" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const name = String(body.name || "").trim();
+        const description = String(body.description || "").trim();
+        const status = ["draft", "published", "archived"].includes(body.status) ? body.status : "draft";
+        const sortOrder = body.sortOrder === void 0 ? 0 : Number(body.sortOrder);
+        if (!name || name.length > 120 || description.length > 2e3) return json({ error: "Course name and description are required and within length limits" }, 400, cors);
+        if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 1e4) return json({ error: "Course order must be between 0 and 10000" }, 400, cors);
+        const id = randomId("course-");
+        await env.DB.prepare(
+          "INSERT INTO courses (id, teacher_id, name, description, status, sort_order) VALUES (?, ?, ?, ?, ?, ?)"
+        ).bind(id, session.user_id, name, description || null, status, sortOrder).run();
+        return json({ ok: true, course: { id, name, status, sort_order: sortOrder } }, 201, cors);
+      }
+      if (url.pathname.startsWith("/api/courses/") && request.method === "PATCH") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const courseId = decodeURIComponent(url.pathname.slice("/api/courses/".length));
+        const current = await env.DB.prepare(
+          "SELECT id FROM courses WHERE id = ? AND teacher_id = ?"
+        ).bind(courseId, session.user_id).first();
+        if (!current) return json({ error: "Course not found" }, 404, cors);
+        const body = await readJson(request);
+        const fields = [];
+        const values = [];
+        if (body.name !== void 0) {
+          const name = String(body.name).trim();
+          if (!name || name.length > 120) return json({ error: "Course name must contain 1 to 120 characters" }, 400, cors);
+          fields.push("name = ?");
+          values.push(name);
+        }
+        if (body.description !== void 0) {
+          const description = String(body.description).trim();
+          if (description.length > 2e3) return json({ error: "Course description is too long" }, 413, cors);
+          fields.push("description = ?");
+          values.push(description || null);
+        }
+        if (body.status !== void 0) {
+          if (!["draft", "published", "archived"].includes(body.status)) return json({ error: "Invalid course status" }, 400, cors);
+          fields.push("status = ?");
+          values.push(body.status);
+        }
+        if (body.sortOrder !== void 0) {
+          const sortOrder = Number(body.sortOrder);
+          if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 1e4) return json({ error: "Course order must be between 0 and 10000" }, 400, cors);
+          fields.push("sort_order = ?");
+          values.push(sortOrder);
+        }
+        if (!fields.length) return json({ error: "No course changes were supplied" }, 400, cors);
+        fields.push("updated_at = ?");
+        values.push((/* @__PURE__ */ new Date()).toISOString(), courseId, session.user_id);
+        await env.DB.prepare(`UPDATE courses SET ${fields.join(", ")} WHERE id = ? AND teacher_id = ?`).bind(...values).run();
+        return json({ ok: true }, 200, cors);
+      }
+      if (url.pathname === "/api/media" && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const mediaPrefix = `teachers/${session.user_id}/`;
+        const { page, limit, offset } = parsePagination(url);
+        const count = await env.DB.prepare(
+          `SELECT COUNT(*) AS count FROM media WHERE teacher_id = ? AND substr(r2_key, 1, ?) = ?`
+        ).bind(session.user_id, mediaPrefix.length, mediaPrefix).first();
+        const rows = await env.DB.prepare(
+          `SELECT id, name, mime_type, r2_key, size_bytes, alt_text, visibility, created_at
+           FROM media WHERE teacher_id = ? AND substr(r2_key, 1, ?) = ? ORDER BY created_at DESC LIMIT ? OFFSET ?`
+        ).bind(session.user_id, mediaPrefix.length, mediaPrefix, limit, offset).all();
+        return json({ media: rows.results || [], pagination: paginationMeta(count?.count, page, limit) }, 200, cors);
+      }
+      if (url.pathname.startsWith("/api/media/") && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session) return json({ error: "Authentication required" }, 401, cors);
+        const mediaId = decodeURIComponent(url.pathname.slice("/api/media/".length));
+        const media = session.role === "teacher" ? await env.DB.prepare("SELECT r2_key, name, mime_type, size_bytes FROM media WHERE id = ? AND teacher_id = ?").bind(mediaId, session.user_id).first() : await env.DB.prepare(`
+              SELECT m.r2_key, m.name, m.mime_type, m.size_bytes
+              FROM media m
+              JOIN students s ON s.id = ? AND s.teacher_id = m.teacher_id
+              WHERE m.id = ?
+               AND (
+                 substr(m.r2_key, 1, 12) != 'submissions/'
+                 OR substr(m.r2_key, 1, length('submissions/' || s.id || '/')) = ('submissions/' || s.id || '/')
+               )
+               AND (
+                 NOT EXISTS (
+                   SELECT 1 FROM learning_resources lr
+                   WHERE lr.url = ('/api/media/' || m.id)
+                 )
+                 OR EXISTS (
+                   SELECT 1 FROM learning_resources lr
+                   JOIN lessons l ON l.id = lr.lesson_id
+                   WHERE lr.url = ('/api/media/' || m.id)
+                     AND (
+                       l.status = 'published'
+                       OR (l.status = 'scheduled' AND l.publish_at IS NOT NULL AND l.publish_at <= ?)
+                     )
+                     AND (
+                       NOT EXISTS (SELECT 1 FROM lesson_classes lc WHERE lc.lesson_id = l.id)
+                       OR EXISTS (
+                         SELECT 1 FROM lesson_classes lc
+                         JOIN classes c ON c.id = lc.class_id AND c.active = 1
+                         JOIN class_students cs ON cs.class_id = lc.class_id AND cs.student_id = s.id
+                         WHERE lc.lesson_id = l.id
+                       )
+                     )
+                 )
+               )
+            `).bind(session.user_id, mediaId, (/* @__PURE__ */ new Date()).toISOString()).first();
+        if (!media) return json({ error: "Media not found" }, 404, cors);
+        const object = await env.itqan_media.get(media.r2_key);
+        if (!object) return json({ error: "Media file not found" }, 404, cors);
+        return new Response(object.body, {
+          headers: {
+            ...cors,
+            "Content-Type": media.mime_type || "application/octet-stream",
+            "Content-Disposition": `inline; filename="${String(media.name).replace(/["\r\n]/g, "_")}"`,
+            "Cache-Control": "private, max-age=300",
+            "Content-Length": String(media.size_bytes || 0)
+          }
+        });
+      }
+      if (url.pathname.startsWith("/api/media/") && request.method === "PUT") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        if (!env.itqan_media) return json({ error: "Media storage is not configured" }, 503, cors);
+        const mediaId = decodeURIComponent(url.pathname.slice("/api/media/".length));
+        const current = await env.DB.prepare(`
+          SELECT r2_key, mime_type FROM media
+          WHERE id = ? AND teacher_id = ?
+        `).bind(mediaId, session.user_id).first();
+        if (!current) return json({ error: "Media not found" }, 404, cors);
+        const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+        if (![
+          "image/jpeg",
+          "image/png",
+          "image/gif",
+          "image/webp",
+          "audio/mpeg",
+          "audio/wav",
+          "audio/ogg",
+          "application/pdf",
+          "video/mp4",
+          "video/webm",
+          "text/plain",
+          "application/msword",
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        ].includes(contentType)) return json({ error: "Unsupported media type" }, 415, cors);
+        const data = await request.arrayBuffer();
+        if (!data.byteLength || data.byteLength > 10 * 1024 * 1024) return json({ error: "Media must be between 1 byte and 10 MB" }, 413, cors);
+        if (!inspectMediaSignature(data, contentType)) return json({ error: "File content does not match the declared media type" }, 415, cors);
+        const filename = String(request.headers.get("X-Itqan-Filename") || "replacement").replace(/[^\w.\-\u0600-\u06FF]/g, "_").slice(0, 120);
+        await env.itqan_media.put(current.r2_key, data, {
+          httpMetadata: { contentType },
+          customMetadata: { teacherId: session.user_id, originalName: filename, replaced: "true" }
+        });
+        await env.DB.prepare(`
+          UPDATE media SET name = ?, mime_type = ?, size_bytes = ?, replaced_at = ?
+          WHERE id = ? AND teacher_id = ?
+        `).bind(filename, contentType, data.byteLength, (/* @__PURE__ */ new Date()).toISOString(), mediaId, session.user_id).run();
+        return json({ ok: true, media: { id: mediaId, name: filename, mimeType: contentType, sizeBytes: data.byteLength } }, 200, cors);
+      }
+      if (url.pathname.startsWith("/api/media/") && request.method === "DELETE") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const mediaId = decodeURIComponent(url.pathname.slice("/api/media/".length));
+        const mediaPrefix = `teachers/${session.user_id}/`;
+        const media = await env.DB.prepare(`
+          SELECT r2_key FROM media
+          WHERE id = ? AND teacher_id = ? AND substr(r2_key, 1, ?) = ?
+        `).bind(mediaId, session.user_id, mediaPrefix.length, mediaPrefix).first();
+        if (!media) return json({ error: "Media not found" }, 404, cors);
+        const mediaUrl = `/api/media/${mediaId}`;
+        const usage = await env.DB.prepare(`
+          SELECT
+            EXISTS (SELECT 1 FROM learning_resources WHERE url = ?)
+            OR EXISTS (SELECT 1 FROM answers WHERE media_url = ?)
+            OR EXISTS (SELECT 1 FROM teachers WHERE id = ? AND avatar_url = ?) AS in_use
+        `).bind(mediaUrl, mediaUrl, session.user_id, mediaUrl).first();
+        if (usage?.in_use) return json({ error: "Media is in use; remove its references before deleting it" }, 409, cors);
+        await env.itqan_media.delete(media.r2_key);
+        await env.DB.prepare(`
+          DELETE FROM media WHERE id = ? AND teacher_id = ? AND substr(r2_key, 1, ?) = ?
+        `).bind(mediaId, session.user_id, mediaPrefix.length, mediaPrefix).run();
+        return json({ ok: true }, 200, cors);
+      }
+      if (url.pathname === "/api/media" && request.method === "PUT") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        if (!env.itqan_media) return json({ error: "Media storage is not configured" }, 503, cors);
+        const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+        if (![
+          "image/jpeg",
+          "image/png",
+          "image/gif",
+          "image/webp",
+          "audio/mpeg",
+          "audio/wav",
+          "audio/ogg",
+          "application/pdf",
+          "video/mp4",
+          "video/webm",
+          "text/plain",
+          "application/msword",
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        ].includes(contentType)) {
+          return json({ error: "Unsupported media type" }, 415, cors);
+        }
+        const data = await request.arrayBuffer();
+        if (!data.byteLength || data.byteLength > 10 * 1024 * 1024) {
+          return json({ error: "Media must be between 1 byte and 10 MB" }, 413, cors);
+        }
+        if (!inspectMediaSignature(data, contentType)) {
+          return json({ error: "File content does not match the declared media type" }, 415, cors);
+        }
+        const filename = String(request.headers.get("X-Itqan-Filename") || "upload").replace(/[^\w.\-\u0600-\u06FF]/g, "_").slice(0, 120);
+        const extension = filename.includes(".") ? filename.slice(filename.lastIndexOf(".")).toLowerCase() : "";
+        const id = randomId("media-");
+        const category = contentType.startsWith("image/") ? "images" : contentType.startsWith("audio/") ? "audio" : contentType === "application/pdf" ? "pdf" : contentType.startsWith("video/") ? "video" : "documents";
+        const r2Key = `teachers/${session.user_id}/${category}/${id}${extension}`;
+        const visibility = url.searchParams.get("visibility") === "public" ? "public" : "private";
+        await env.itqan_media.put(r2Key, data, {
+          httpMetadata: { contentType },
+          customMetadata: { teacherId: session.user_id, originalName: filename }
+        });
+        await env.DB.prepare(
+          "INSERT INTO media (id, teacher_id, name, mime_type, r2_key, size_bytes, alt_text, visibility) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        ).bind(id, session.user_id, filename, contentType, r2Key, data.byteLength, String(url.searchParams.get("alt") || "").trim() || null, visibility).run();
+        return json({ ok: true, media: { id, name: filename, mimeType: contentType, r2Key, sizeBytes: data.byteLength } }, 201, cors);
+      }
+      if (url.pathname === "/api/submission-media" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "student") return json({ error: "Student authentication required" }, 403, cors);
+        if (!env.itqan_media) return json({ error: "Media storage is not configured" }, 503, cors);
+        const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+        if (![
+          "image/jpeg",
+          "image/png",
+          "image/gif",
+          "image/webp",
+          "audio/mpeg",
+          "audio/wav",
+          "audio/ogg",
+          "application/pdf",
+          "text/plain",
+          "application/msword",
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        ].includes(contentType)) return json({ error: "Unsupported answer file type" }, 415, cors);
+        const data = await request.arrayBuffer();
+        if (!data.byteLength || data.byteLength > 5 * 1024 * 1024) {
+          return json({ error: "Answer file must be between 1 byte and 5 MB" }, 413, cors);
+        }
+        if (!inspectMediaSignature(data, contentType)) {
+          return json({ error: "File content does not match the declared answer file type" }, 415, cors);
+        }
+        const filename = String(request.headers.get("X-Itqan-Filename") || "answer").replace(/[^\w.\-\u0600-\u06FF]/g, "_").slice(0, 120);
+        const extension = filename.includes(".") ? filename.slice(filename.lastIndexOf(".")).toLowerCase() : "";
+        const id = randomId("submission-media-");
+        const r2Key = `submissions/${session.user_id}/${id}${extension}`;
+        await env.itqan_media.put(r2Key, data, {
+          httpMetadata: { contentType },
+          customMetadata: { teacherId: session.teacher_id, studentId: session.user_id, originalName: filename }
+        });
+        try {
+          await env.DB.prepare(
+            "INSERT INTO media (id, teacher_id, name, mime_type, r2_key, size_bytes) VALUES (?, ?, ?, ?, ?, ?)"
+          ).bind(id, session.teacher_id, filename, contentType, r2Key, data.byteLength).run();
+        } catch (error) {
+          await env.itqan_media.delete(r2Key);
+          throw error;
+        }
+        return json({ ok: true, media: { id, name: filename, mimeType: contentType } }, 201, cors);
+      }
+      if (url.pathname === "/api/dashboard" && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const counts = await env.DB.batch([
+          env.DB.prepare("SELECT COUNT(*) AS count FROM students WHERE teacher_id = ?").bind(session.user_id),
+          env.DB.prepare("SELECT COUNT(*) AS count FROM classes WHERE teacher_id = ?").bind(session.user_id),
+          env.DB.prepare("SELECT COUNT(*) AS count FROM lessons WHERE teacher_id = ?").bind(session.user_id),
+          env.DB.prepare("SELECT COUNT(*) AS count FROM activities WHERE teacher_id = ?").bind(session.user_id),
+          env.DB.prepare("SELECT COUNT(*) AS count FROM submissions s JOIN activities a ON a.id = s.activity_id WHERE a.teacher_id = ? AND s.status != 'draft'").bind(session.user_id),
+          env.DB.prepare("SELECT COUNT(*) AS count FROM notifications WHERE recipient_role = 'teacher' AND recipient_id = ? AND read = 0").bind(session.user_id)
+        ]);
+        const count = /* @__PURE__ */ __name((index) => Number(counts[index]?.results?.[0]?.count || 0), "count");
+        return json({
+          dashboard: {
+            students: count(0),
+            classes: count(1),
+            lessons: count(2),
+            activities: count(3),
+            submissions: count(4),
+            unreadNotifications: count(5)
+          }
+        }, 200, cors);
+      }
+      if (url.pathname === "/api/students" && request.method === "PATCH") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const id = String(body.id || "");
+        if (!id) return json({ error: "Student id is required" }, 400, cors);
+        const owned = await env.DB.prepare("SELECT id FROM students WHERE id = ? AND teacher_id = ?").bind(id, session.user_id).first();
+        if (!owned) return json({ error: "Student not found" }, 404, cors);
+        if (body.code !== void 0 && (String(body.code || "").length < 6 || String(body.code || "").length > 64)) {
+          return json({ error: "Login code must contain 6 to 64 characters" }, 400, cors);
+        }
+        if (body.name !== void 0 && (!String(body.name).trim() || String(body.name).trim().length > 80)) {
+          return json({ error: "Student name must contain 1 to 80 characters" }, 400, cors);
+        }
+        if (body.classIds !== void 0) {
+          if (!Array.isArray(body.classIds) || body.classIds.some((classId) => typeof classId !== "string")) {
+            return json({ error: "classIds must be an array of class ids" }, 400, cors);
+          }
+          const classIds = [...new Set(body.classIds)];
+          if (classIds.length) {
+            const placeholders = classIds.map(() => "?").join(", ");
+            const owned2 = await env.DB.prepare(
+              `SELECT COUNT(*) AS count FROM classes WHERE teacher_id = ? AND id IN (${placeholders})`
+            ).bind(session.user_id, ...classIds).first();
+            if (Number(owned2?.count || 0) !== classIds.length) return json({ error: "One or more classes were not found" }, 404, cors);
+          }
+        }
+        const statements = [env.DB.prepare(`
+          UPDATE students
+          SET name = COALESCE(?, name),
+              stage = COALESCE(?, stage),
+              level = COALESCE(?, level),
+              active = COALESCE(?, active),
+              can_print = COALESCE(?, can_print),
+              login_code_hash = COALESCE(?, login_code_hash),
+              updated_at = ?
+          WHERE id = ? AND teacher_id = ?
+        `).bind(
+          body.name === void 0 ? null : String(body.name).trim() || null,
+          body.stage === void 0 ? null : String(body.stage).trim() || null,
+          body.level === void 0 ? null : String(body.level).trim() || null,
+          body.active === void 0 ? null : body.active ? 1 : 0,
+          body.canPrint === void 0 ? null : body.canPrint ? 1 : 0,
+          body.code === void 0 ? null : await hashSecret(String(body.code)),
+          (/* @__PURE__ */ new Date()).toISOString(),
+          id,
+          session.user_id
+        )];
+        if (Array.isArray(body.classIds)) {
+          statements.push(env.DB.prepare("DELETE FROM class_students WHERE student_id = ?").bind(id));
+          for (const classId of [...new Set(body.classIds)]) {
+            statements.push(env.DB.prepare(`
+              INSERT OR IGNORE INTO class_students (class_id, student_id)
+              SELECT c.id, s.id FROM classes c
+              JOIN students s ON s.id = ? AND s.teacher_id = ?
+              WHERE c.id = ? AND c.teacher_id = ?
+            `).bind(id, session.user_id, classId, session.user_id));
+          }
+        }
+        if (body.code !== void 0 || body.active === false) {
+          statements.push(env.DB.prepare(`
+            UPDATE student_sessions SET revoked_at = ?
+            WHERE student_id = ? AND revoked_at IS NULL
+          `).bind((/* @__PURE__ */ new Date()).toISOString(), id));
+        }
+        await env.DB.batch(statements);
+        return json({ ok: true }, 200, cors);
+      }
+      if (url.pathname === "/api/students" && request.method === "DELETE") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const id = String(body.id || "");
+        if (!id) return json({ error: "Student id is required" }, 400, cors);
+        const result = await env.DB.prepare("DELETE FROM students WHERE id = ? AND teacher_id = ?").bind(id, session.user_id).run();
+        if (!result.meta?.changes) return json({ error: "Student not found" }, 404, cors);
+        return json({ ok: true }, 200, cors);
+      }
+      if (url.pathname === "/api/lessons" && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session) return json({ error: "Authentication required" }, 401, cors);
+        const { page, limit, offset } = parsePagination(url);
+        let rows;
+        if (session.role === "teacher") {
+          const count = await env.DB.prepare(
+            "SELECT COUNT(*) AS count FROM lessons WHERE teacher_id = ?"
+          ).bind(session.user_id).first();
+          rows = await env.DB.prepare(
+            "SELECT id, course_id, name, description, mode, status, publish_at, sort_order, created_at, updated_at FROM lessons WHERE teacher_id = ? ORDER BY course_id, sort_order, updated_at DESC LIMIT ? OFFSET ?"
+          ).bind(session.user_id, limit, offset).all();
+          rows.pagination = paginationMeta(count?.count, page, limit);
+        } else {
+          const now = (/* @__PURE__ */ new Date()).toISOString();
+          rows = await env.DB.prepare(`
+            SELECT l.id, l.course_id, l.name, l.description, l.mode, l.status, l.publish_at, l.sort_order, l.created_at, l.updated_at,
+                   COALESCE(lp.progress_percent, 0) AS progress_percent, lp.status AS progress_status,
+                   lp.last_page, lp.updated_at AS progress_updated_at
+            FROM lessons l
+            JOIN students s ON s.teacher_id = l.teacher_id
+            LEFT JOIN lesson_progress lp ON lp.lesson_id = l.id AND lp.student_id = s.id
+            LEFT JOIN courses c ON c.id = l.course_id AND c.teacher_id = l.teacher_id
+            WHERE s.id = ? AND (
+                l.status = 'published'
+                OR (l.status = 'scheduled' AND l.publish_at IS NOT NULL AND l.publish_at <= ?)
+              )
+              AND (
+                NOT EXISTS (SELECT 1 FROM lesson_classes lc WHERE lc.lesson_id = l.id)
+                OR EXISTS (
+                  SELECT 1 FROM lesson_classes lc
+                  JOIN classes c ON c.id = lc.class_id AND c.active = 1
+                  JOIN class_students cs ON cs.class_id = lc.class_id
+                  WHERE lc.lesson_id = l.id AND cs.student_id = s.id
+                )
+              )
+            ORDER BY COALESCE(c.sort_order, 0), l.sort_order, l.updated_at DESC
+            LIMIT ? OFFSET ?
+          `).bind(session.user_id, now, limit, offset).all();
+          rows.pagination = paginationMeta((rows.results || []).length + (page > 1 ? offset : 0), page, limit);
+        }
+        return json({ lessons: rows.results || [], pagination: rows.pagination || paginationMeta((rows.results || []).length, page, limit) }, 200, cors);
+      }
+      if (url.pathname === "/api/lessons" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const name = String(body.name || "").trim();
+        if (!name) return json({ error: "Lesson name is required" }, 400, cors);
+        if (name.length > 120 || String(body.description || "").length > 2e3 || String(body.content || "").length > 5e4) {
+          return json({ error: "Lesson name, description, or content exceeds the allowed size" }, 413, cors);
+        }
+        const status = ["draft", "published", "scheduled", "archived"].includes(body.status) ? body.status : "draft";
+        const publishAt = String(body.publishAt || "").trim() || null;
+        const sortOrder = body.sortOrder === void 0 ? 0 : Number(body.sortOrder);
+        const blocksResult = normalizeLessonBlocks(body.blocks);
+        const resourcesResult = normalizeExternalLessonResources(body.resources);
+        if (publishAt && !Number.isFinite(Date.parse(publishAt))) return json({ error: "Invalid publish date" }, 400, cors);
+        if (status === "scheduled" && !publishAt) return json({ error: "A scheduled lesson needs a publish date" }, 400, cors);
+        if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 1e4) return json({ error: "Lesson order must be between 0 and 10000" }, 400, cors);
+        if (blocksResult.error) return json({ error: blocksResult.error }, 400, cors);
+        if (resourcesResult.error) return json({ error: resourcesResult.error }, 400, cors);
+        const id = randomId("lesson-");
+        if (body.courseId) {
+          const course = await env.DB.prepare("SELECT id FROM courses WHERE id = ? AND teacher_id = ?").bind(String(body.courseId), session.user_id).first();
+          if (!course) return json({ error: "Course not found" }, 404, cors);
+        }
+        const statements = [env.DB.prepare(`
+          INSERT INTO lessons (id, course_id, teacher_id, name, description, mode, status, publish_at, sort_order)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).bind(
+          id,
+          body.courseId ? String(body.courseId) : null,
+          session.user_id,
+          name,
+          String(body.description || "").trim() || null,
+          body.mode === "book" ? "book" : "html",
+          status,
+          publishAt,
+          sortOrder
+        )];
+        if (body.classIds !== void 0 && (!Array.isArray(body.classIds) || body.classIds.some((classId) => typeof classId !== "string"))) {
+          return json({ error: "classIds must be an array of class ids" }, 400, cors);
+        }
+        const classIds = Array.isArray(body.classIds) ? [...new Set(body.classIds.filter((classId) => typeof classId === "string"))] : [];
+        if (classIds.length) {
+          const placeholders = classIds.map(() => "?").join(", ");
+          const ownedClasses = await env.DB.prepare(
+            `SELECT COUNT(*) AS count FROM classes WHERE teacher_id = ? AND id IN (${placeholders})`
+          ).bind(session.user_id, ...classIds).first();
+          if (Number(ownedClasses?.count || 0) !== classIds.length) return json({ error: "One or more classes were not found" }, 404, cors);
+        }
+        lessonContentParts(body.content).forEach((content, index) => {
+          statements.push(env.DB.prepare(`
+           INSERT INTO lesson_sections (id, lesson_id, title, content_html, sort_order)
+           VALUES (?, ?, ?, ?, ?)
+          `).bind(randomId("section-"), id, index ? `${name} \u2014 ${index + 1}` : name, content, index));
+        });
+        for (const classId of classIds) {
+          statements.push(env.DB.prepare(
+            "INSERT INTO lesson_classes (lesson_id, class_id) VALUES (?, ?)"
+          ).bind(id, classId));
+        }
+        if (body.mediaIds !== void 0 && (!Array.isArray(body.mediaIds) || body.mediaIds.some((mediaId) => typeof mediaId !== "string"))) {
+          return json({ error: "mediaIds must be an array of media ids" }, 400, cors);
+        }
+        const mediaIds = Array.isArray(body.mediaIds) ? [...new Set(body.mediaIds.filter((mediaId) => typeof mediaId === "string"))] : [];
+        if (mediaIds.length) {
+          const placeholders = mediaIds.map(() => "?").join(", ");
+          const mediaRows = await env.DB.prepare(
+            `SELECT id, name, mime_type FROM media WHERE teacher_id = ? AND id IN (${placeholders})`
+          ).bind(session.user_id, ...mediaIds).all();
+          if ((mediaRows.results || []).length !== mediaIds.length) return json({ error: "One or more media files were not found" }, 404, cors);
+          for (const media of mediaRows.results) {
+            statements.push(env.DB.prepare(`
+             INSERT INTO learning_resources (id, lesson_id, name, resource_type, url, sort_order)
+             VALUES (?, ?, ?, ?, ?, ?)
+           `).bind(
+              randomId("resource-"),
+              id,
+              media.name,
+              media.mime_type || "application/octet-stream",
+              `/api/media/${media.id}`,
+              mediaIds.indexOf(media.id)
+            ));
+          }
+        }
+        for (const [index, resource] of (resourcesResult.resources || []).entries()) {
+          statements.push(env.DB.prepare(`
+            INSERT INTO learning_resources (id, lesson_id, name, resource_type, url, sort_order)
+            VALUES (?, ?, ?, ?, ?, ?)
+          `).bind(randomId("resource-"), id, resource.name, resource.resourceType, resource.url, mediaIds.length + index));
+        }
+        for (const block of blocksResult.blocks || []) {
+          statements.push(env.DB.prepare(`
+            INSERT INTO lesson_blocks (id, lesson_id, block_type, content_json, sort_order)
+            VALUES (?, ?, ?, ?, ?)
+          `).bind(randomId("block-"), id, block.type, JSON.stringify(block.content), block.sortOrder));
+        }
+        await env.DB.batch(statements);
+        return json({ ok: true, lesson: { id, name, status } }, 201, cors);
+      }
+      if (url.pathname.startsWith("/api/lessons/") && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session) return json({ error: "Authentication required" }, 401, cors);
+        const lessonId = decodeURIComponent(url.pathname.slice("/api/lessons/".length));
+        const lesson = session.role === "teacher" ? await env.DB.prepare("SELECT * FROM lessons WHERE id = ? AND teacher_id = ?").bind(lessonId, session.user_id).first() : await env.DB.prepare(`
+              SELECT l.*, COALESCE(lp.progress_percent, 0) AS progress_percent,
+                     lp.status AS progress_status, lp.last_page
+              FROM lessons l
+              JOIN students s ON s.teacher_id = l.teacher_id
+              LEFT JOIN lesson_progress lp ON lp.lesson_id = l.id AND lp.student_id = s.id
+              WHERE l.id = ? AND s.id = ? AND (
+                  l.status = 'published'
+                  OR (l.status = 'scheduled' AND l.publish_at IS NOT NULL AND l.publish_at <= ?)
+                )
+                AND (
+                  NOT EXISTS (SELECT 1 FROM lesson_classes lc WHERE lc.lesson_id = l.id)
+                  OR EXISTS (
+                    SELECT 1 FROM lesson_classes lc
+                    JOIN classes c ON c.id = lc.class_id AND c.active = 1
+                    JOIN class_students cs ON cs.class_id = lc.class_id AND cs.student_id = s.id
+                    WHERE lc.lesson_id = l.id
+                  )
+                )
+            `).bind(lessonId, session.user_id, (/* @__PURE__ */ new Date()).toISOString()).first();
+        if (!lesson) return json({ error: "Lesson not found" }, 404, cors);
+        const [sections, resources, blocks] = await Promise.all([
+          env.DB.prepare("SELECT id, title, content_html, sort_order FROM lesson_sections WHERE lesson_id = ? ORDER BY sort_order").bind(lessonId).all(),
+          env.DB.prepare("SELECT id, name, resource_type, url, sort_order FROM learning_resources WHERE lesson_id = ? ORDER BY sort_order").bind(lessonId).all(),
+          env.DB.prepare("SELECT id, block_type, content_json, sort_order FROM lesson_blocks WHERE lesson_id = ? ORDER BY sort_order, id").bind(lessonId).all()
+        ]);
+        const classIds = session.role === "teacher" ? await env.DB.prepare("SELECT class_id FROM lesson_classes WHERE lesson_id = ?").bind(lessonId).all() : { results: [] };
+        return json({
+          lesson,
+          sections: sections.results || [],
+          resources: resources.results || [],
+          blocks: (blocks.results || []).map((block) => ({
+            id: block.id,
+            type: block.block_type,
+            ...JSON.parse(block.content_json),
+            sort_order: block.sort_order
+          })),
+          classIds: (classIds.results || []).map((row) => row.class_id)
+        }, 200, cors);
+      }
+      if (url.pathname.startsWith("/api/lessons/") && request.method === "PATCH") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const lessonId = decodeURIComponent(url.pathname.slice("/api/lessons/".length));
+        const lesson = await env.DB.prepare("SELECT id, course_id, publish_at FROM lessons WHERE id = ? AND teacher_id = ?").bind(lessonId, session.user_id).first();
+        if (!lesson) return json({ error: "Lesson not found" }, 404, cors);
+        const body = await readJson(request);
+        const fields = [];
+        const values = [];
+        const blocksResult = normalizeLessonBlocks(body.blocks);
+        const resourcesResult = normalizeExternalLessonResources(body.resources);
+        if (blocksResult.error) return json({ error: blocksResult.error }, 400, cors);
+        if (resourcesResult.error) return json({ error: resourcesResult.error }, 400, cors);
+        if (body.name !== void 0) {
+          const name = String(body.name).trim();
+          if (!name || name.length > 120) return json({ error: "Lesson name must contain 1 to 120 characters" }, 400, cors);
+          fields.push("name = ?");
+          values.push(name);
+        }
+        if (body.description !== void 0) {
+          const description = String(body.description).trim();
+          if (description.length > 2e3) return json({ error: "Lesson description is too long" }, 413, cors);
+          fields.push("description = ?");
+          values.push(description || null);
+        }
+        if (body.courseId !== void 0) {
+          const courseId = String(body.courseId || "").trim() || null;
+          if (courseId) {
+            const course = await env.DB.prepare("SELECT id FROM courses WHERE id = ? AND teacher_id = ?").bind(courseId, session.user_id).first();
+            if (!course) return json({ error: "Course not found" }, 404, cors);
+          }
+          fields.push("course_id = ?");
+          values.push(courseId);
+        }
+        if (body.status !== void 0) {
+          if (!["draft", "published", "scheduled", "archived"].includes(body.status)) return json({ error: "Invalid lesson status" }, 400, cors);
+          fields.push("status = ?");
+          values.push(body.status);
+        }
+        const publishAt = body.publishAt === void 0 ? lesson.publish_at : String(body.publishAt || "").trim() || null;
+        if (body.publishAt !== void 0) {
+          if (publishAt && !Number.isFinite(Date.parse(publishAt))) return json({ error: "Invalid publish date" }, 400, cors);
+          fields.push("publish_at = ?");
+          values.push(publishAt);
+        }
+        if (body.sortOrder !== void 0) {
+          const sortOrder = Number(body.sortOrder);
+          if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 1e4) return json({ error: "Lesson order must be between 0 and 10000" }, 400, cors);
+          fields.push("sort_order = ?");
+          values.push(sortOrder);
+        }
+        if (body.status === "scheduled" && !publishAt) return json({ error: "A scheduled lesson needs a publish date" }, 400, cors);
+        if (body.content !== void 0 && String(body.content).length > 5e4) return json({ error: "Lesson content is too long" }, 413, cors);
+        const statements = [];
+        if (fields.length) {
+          fields.push("updated_at = ?");
+          values.push((/* @__PURE__ */ new Date()).toISOString(), lessonId, session.user_id);
+          statements.push(env.DB.prepare(
+            `UPDATE lessons SET ${fields.join(", ")} WHERE id = ? AND teacher_id = ?`
+          ).bind(...values));
+        }
+        if (body.content !== void 0) {
+          statements.push(env.DB.prepare("DELETE FROM lesson_sections WHERE lesson_id = ?").bind(lessonId));
+          const sectionTitle = String(body.name || "").trim() || "\u0645\u062D\u062A\u0648\u0649 \u0627\u0644\u062F\u0631\u0633";
+          lessonContentParts(body.content).forEach((content, index) => {
+            statements.push(env.DB.prepare(`
+              INSERT INTO lesson_sections (id, lesson_id, title, content_html, sort_order)
+              VALUES (?, ?, ?, ?, ?)
+            `).bind(randomId("section-"), lessonId, index ? `${sectionTitle} \u2014 ${index + 1}` : sectionTitle, content, index));
+          });
+        }
+        if (blocksResult.blocks !== null) {
+          statements.push(env.DB.prepare("DELETE FROM lesson_blocks WHERE lesson_id = ?").bind(lessonId));
+          for (const block of blocksResult.blocks) {
+            statements.push(env.DB.prepare(`
+              INSERT INTO lesson_blocks (id, lesson_id, block_type, content_json, sort_order)
+              VALUES (?, ?, ?, ?, ?)
+            `).bind(randomId("block-"), lessonId, block.type, JSON.stringify(block.content), block.sortOrder));
+          }
+        }
+        let mediaCount = 0;
+        if (body.mediaIds !== void 0) {
+          if (!Array.isArray(body.mediaIds) || body.mediaIds.some((mediaId) => typeof mediaId !== "string")) {
+            return json({ error: "mediaIds must be an array of media ids" }, 400, cors);
+          }
+          const mediaIds = [...new Set(body.mediaIds)];
+          mediaCount = mediaIds.length;
+          if (mediaIds.length) {
+            const placeholders = mediaIds.map(() => "?").join(", ");
+            const mediaRows = await env.DB.prepare(
+              `SELECT id, name, mime_type FROM media WHERE teacher_id = ? AND id IN (${placeholders})`
+            ).bind(session.user_id, ...mediaIds).all();
+            if ((mediaRows.results || []).length !== mediaIds.length) return json({ error: "One or more media files were not found" }, 404, cors);
+            statements.push(env.DB.prepare("DELETE FROM learning_resources WHERE lesson_id = ? AND url LIKE '/api/media/%'").bind(lessonId));
+            for (const media of mediaRows.results) {
+              statements.push(env.DB.prepare(`
+                INSERT INTO learning_resources (id, lesson_id, name, resource_type, url, sort_order)
+                VALUES (?, ?, ?, ?, ?, ?)
+              `).bind(
+                randomId("resource-"),
+                lessonId,
+                media.name,
+                media.mime_type || "application/octet-stream",
+                `/api/media/${media.id}`,
+                mediaIds.indexOf(media.id)
+              ));
+            }
+          } else {
+            statements.push(env.DB.prepare("DELETE FROM learning_resources WHERE lesson_id = ? AND url LIKE '/api/media/%'").bind(lessonId));
+          }
+        }
+        if (resourcesResult.resources !== null) {
+          if (body.mediaIds === void 0) {
+            const existingMedia = await env.DB.prepare(
+              "SELECT COUNT(*) AS count FROM learning_resources WHERE lesson_id = ? AND url LIKE '/api/media/%'"
+            ).bind(lessonId).first();
+            mediaCount = Number(existingMedia?.count || 0);
+          }
+          statements.push(env.DB.prepare("DELETE FROM learning_resources WHERE lesson_id = ? AND resource_type IN ('link', 'video')").bind(lessonId));
+          for (const [index, resource] of resourcesResult.resources.entries()) {
+            statements.push(env.DB.prepare(`
+              INSERT INTO learning_resources (id, lesson_id, name, resource_type, url, sort_order)
+              VALUES (?, ?, ?, ?, ?, ?)
+            `).bind(randomId("resource-"), lessonId, resource.name, resource.resourceType, resource.url, mediaCount + index));
+          }
+        }
+        if (body.classIds !== void 0) {
+          if (!Array.isArray(body.classIds) || body.classIds.some((id) => typeof id !== "string")) {
+            return json({ error: "classIds must be an array of class ids" }, 400, cors);
+          }
+          const classIds = [...new Set(body.classIds)];
+          if (classIds.length) {
+            const placeholders = classIds.map(() => "?").join(", ");
+            const ownedClasses = await env.DB.prepare(
+              `SELECT COUNT(*) AS count FROM classes WHERE teacher_id = ? AND id IN (${placeholders})`
+            ).bind(session.user_id, ...classIds).first();
+            if (Number(ownedClasses?.count || 0) !== classIds.length) return json({ error: "One or more classes were not found" }, 404, cors);
+          }
+          statements.push(env.DB.prepare("DELETE FROM lesson_classes WHERE lesson_id = ?").bind(lessonId));
+          for (const classId of classIds) {
+            statements.push(env.DB.prepare("INSERT INTO lesson_classes (lesson_id, class_id) VALUES (?, ?)").bind(lessonId, classId));
+          }
+        }
+        if (!statements.length) return json({ error: "No lesson changes were supplied" }, 400, cors);
+        await env.DB.batch(statements);
+        return json({ ok: true }, 200, cors);
+      }
+      if (url.pathname === "/api/lesson-progress" && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "student") return json({ error: "Student authentication required" }, 403, cors);
+        const rows = await env.DB.prepare(`
+          SELECT l.id AS lesson_id, l.name AS lesson_name, lp.status, lp.progress_percent,
+                 lp.last_page, lp.updated_at
+          FROM lesson_progress lp
+          JOIN lessons l ON l.id = lp.lesson_id
+          JOIN students s ON s.id = lp.student_id AND s.teacher_id = l.teacher_id
+          WHERE lp.student_id = ? AND (
+              l.status = 'published'
+              OR (l.status = 'scheduled' AND l.publish_at IS NOT NULL AND l.publish_at <= ?)
+            )
+            AND (
+              NOT EXISTS (SELECT 1 FROM lesson_classes lc WHERE lc.lesson_id = l.id)
+              OR EXISTS (
+                SELECT 1 FROM lesson_classes lc
+                JOIN classes c ON c.id = lc.class_id AND c.active = 1
+                JOIN class_students cs ON cs.class_id = lc.class_id
+                WHERE lc.lesson_id = l.id AND cs.student_id = s.id
+              )
+            )
+          ORDER BY lp.updated_at DESC
+        `).bind(session.user_id, (/* @__PURE__ */ new Date()).toISOString()).all();
+        return json({ progress: rows.results || [] }, 200, cors);
+      }
+      if (url.pathname === "/api/lesson-progress" && request.method === "PATCH") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "student") return json({ error: "Student authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const lessonId = String(body.lessonId || "");
+        if (!lessonId) return json({ error: "Lesson id is required" }, 400, cors);
+        const now = (/* @__PURE__ */ new Date()).toISOString();
+        const lesson = await env.DB.prepare(`
+          SELECT l.id FROM lessons l JOIN students s ON s.teacher_id = l.teacher_id
+          WHERE l.id = ? AND s.id = ? AND (
+              l.status = 'published'
+              OR (l.status = 'scheduled' AND l.publish_at IS NOT NULL AND l.publish_at <= ?)
+            )
+            AND (
+              NOT EXISTS (SELECT 1 FROM lesson_classes lc WHERE lc.lesson_id = l.id)
+              OR EXISTS (
+                SELECT 1 FROM lesson_classes lc
+                JOIN classes c ON c.id = lc.class_id AND c.active = 1
+                JOIN class_students cs ON cs.class_id = lc.class_id
+                WHERE lc.lesson_id = l.id AND cs.student_id = s.id
+              )
+            )
+        `).bind(lessonId, session.user_id, now).first();
+        if (!lesson) return json({ error: "Lesson not found" }, 404, cors);
+        const progress = Math.max(0, Math.min(100, Number(body.progressPercent || 0)));
+        const status = body.status === "completed" ? "completed" : "started";
+        await env.DB.prepare(`
+          INSERT INTO lesson_progress (lesson_id, student_id, status, progress_percent, last_page, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(lesson_id, student_id) DO UPDATE SET
+            status = excluded.status,
+            progress_percent = excluded.progress_percent,
+            last_page = excluded.last_page,
+            updated_at = excluded.updated_at
+        `).bind(
+          lessonId,
+          session.user_id,
+          status,
+          progress,
+          Number.isInteger(body.lastPage) ? body.lastPage : null,
+          (/* @__PURE__ */ new Date()).toISOString()
+        ).run();
+        return json({ ok: true }, 200, cors);
+      }
+      if (url.pathname === "/api/activities" && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session) return json({ error: "Authentication required" }, 401, cors);
+        const { page, limit, offset } = parsePagination(url);
+        let rows;
+        if (session.role === "teacher") {
+          const count = await env.DB.prepare(
+            "SELECT COUNT(*) AS count FROM activities WHERE teacher_id = ?"
+          ).bind(session.user_id).first();
+          rows = await env.DB.prepare(`
+            SELECT id, lesson_id, name, kind, description, status, starts_at, due_at, max_attempts, total_points, allow_late, show_grades, show_answers, created_at
+            FROM activities WHERE teacher_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?
+          `).bind(session.user_id, limit, offset).all();
+          rows.pagination = paginationMeta(count?.count, page, limit);
+        } else {
+          const now = (/* @__PURE__ */ new Date()).toISOString();
+          rows = await env.DB.prepare(`
+            SELECT DISTINCT a.id, a.lesson_id, a.name, a.kind, a.description, a.status, a.starts_at, a.due_at,
+                            a.max_attempts, a.total_points, a.allow_late, a.created_at
+            FROM activities a
+            JOIN students s ON s.id = ?
+            LEFT JOIN activity_classes ac ON ac.activity_id = a.id
+            LEFT JOIN classes c ON c.id = ac.class_id AND c.active = 1
+            LEFT JOIN class_students cs ON cs.class_id = ac.class_id AND cs.student_id = s.id
+            WHERE a.teacher_id = s.teacher_id
+              AND (
+                a.status = 'published'
+                OR (a.status = 'scheduled' AND a.starts_at IS NOT NULL AND a.starts_at <= ?)
+              )
+              AND (ac.class_id IS NULL OR c.id IS NOT NULL)
+              AND (ac.activity_id IS NULL OR cs.student_id = s.id)
+            ORDER BY a.created_at DESC LIMIT ? OFFSET ?
+          `).bind(session.user_id, now, limit, offset).all();
+          rows.pagination = paginationMeta((rows.results || []).length + (page > 1 ? offset : 0), page, limit);
+        }
+        return json({ activities: rows.results || [], pagination: rows.pagination || paginationMeta((rows.results || []).length, page, limit) }, 200, cors);
+      }
+      if (url.pathname === "/api/activities" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const name = String(body.name || "").trim();
+        if (!name) return json({ error: "Activity name is required" }, 400, cors);
+        if (name.length > 120) return json({ error: "Activity name is too long" }, 400, cors);
+        const kind = ["homework", "exam", "poll", "survey"].includes(body.kind) ? body.kind : "homework";
+        const status = ["draft", "published", "scheduled", "archived"].includes(body.status) ? body.status : "draft";
+        const startsAt = String(body.startsAt || "").trim() || null;
+        const dueAt = String(body.dueAt || "").trim() || null;
+        const maxAttempts = body.maxAttempts === void 0 ? 1 : Number(body.maxAttempts);
+        const totalPoints = body.totalPoints === void 0 ? 100 : Number(body.totalPoints);
+        if (body.showGrades !== void 0 && typeof body.showGrades !== "boolean") {
+          return json({ error: "showGrades must be a boolean" }, 400, cors);
+        }
+        if (body.showAnswers !== void 0 && typeof body.showAnswers !== "boolean") {
+          return json({ error: "showAnswers must be a boolean" }, 400, cors);
+        }
+        if (startsAt && !Number.isFinite(Date.parse(startsAt)) || dueAt && !Number.isFinite(Date.parse(dueAt))) {
+          return json({ error: "Start and due dates must be valid date-time values" }, 400, cors);
+        }
+        if (status === "scheduled" && !startsAt) return json({ error: "A scheduled activity needs a start date" }, 400, cors);
+        if (startsAt && dueAt && Date.parse(dueAt) <= Date.parse(startsAt)) {
+          return json({ error: "Due date must be later than the start date" }, 400, cors);
+        }
+        if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 20) {
+          return json({ error: "Attempts must be between 1 and 20" }, 400, cors);
+        }
+        if (!Number.isInteger(totalPoints) || totalPoints < 1 || totalPoints > 1e4) {
+          return json({ error: "Total points must be between 1 and 10000" }, 400, cors);
+        }
+        const lessonId = body.lessonId ? String(body.lessonId) : null;
+        if (lessonId) {
+          const lesson = await env.DB.prepare("SELECT id FROM lessons WHERE id = ? AND teacher_id = ?").bind(lessonId, session.user_id).first();
+          if (!lesson) return json({ error: "Lesson not found" }, 404, cors);
+        }
+        if (body.classIds !== void 0 && (!Array.isArray(body.classIds) || body.classIds.some((classId) => typeof classId !== "string"))) {
+          return json({ error: "classIds must be an array of class ids" }, 400, cors);
+        }
+        const classIds = Array.isArray(body.classIds) ? [...new Set(body.classIds.filter((classId) => typeof classId === "string"))] : [];
+        if (classIds.length) {
+          const placeholders = classIds.map(() => "?").join(", ");
+          const ownedClasses = await env.DB.prepare(
+            `SELECT COUNT(*) AS count FROM classes WHERE teacher_id = ? AND id IN (${placeholders})`
+          ).bind(session.user_id, ...classIds).first();
+          if (Number(ownedClasses?.count || 0) !== classIds.length) return json({ error: "One or more classes were not found" }, 404, cors);
+        }
+        const id = randomId("activity-");
+        const statements = [env.DB.prepare(`
+          INSERT INTO activities (id, teacher_id, lesson_id, name, kind, description, status, starts_at, due_at, max_attempts, total_points, allow_late, show_grades, show_answers)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).bind(
+          id,
+          session.user_id,
+          lessonId,
+          name,
+          kind,
+          String(body.description || "").trim() || null,
+          status,
+          startsAt,
+          dueAt,
+          maxAttempts,
+          totalPoints,
+          body.allowLate ? 1 : 0,
+          body.showGrades === true ? 1 : 0,
+          body.showAnswers === true ? 1 : 0
+        )];
+        for (const classId of classIds) {
+          statements.push(env.DB.prepare(
+            "INSERT INTO activity_classes (activity_id, class_id) VALUES (?, ?)"
+          ).bind(id, classId));
+        }
+        await env.DB.batch(statements);
+        return json({ ok: true, activity: { id, name, kind, status } }, 201, cors);
+      }
+      if (url.pathname.startsWith("/api/activities/") && request.method === "PATCH") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const activityId = decodeURIComponent(url.pathname.slice("/api/activities/".length));
+        const current = await env.DB.prepare(
+          "SELECT id, lesson_id, starts_at, due_at FROM activities WHERE id = ? AND teacher_id = ?"
+        ).bind(activityId, session.user_id).first();
+        if (!current) return json({ error: "Activity not found" }, 404, cors);
+        const body = await readJson(request);
+        const fields = [];
+        const values = [];
+        const addField = /* @__PURE__ */ __name((column, value) => {
+          fields.push(`${column} = ?`);
+          values.push(value);
+        }, "addField");
+        if (body.name !== void 0) {
+          const name = String(body.name).trim();
+          if (!name || name.length > 120) return json({ error: "Activity name must contain 1 to 120 characters" }, 400, cors);
+          addField("name", name);
+        }
+        if (body.description !== void 0) addField("description", String(body.description).trim() || null);
+        if (body.status !== void 0) {
+          if (!["draft", "published", "scheduled", "archived"].includes(body.status)) {
+            return json({ error: "Invalid activity status" }, 400, cors);
+          }
+          addField("status", body.status);
+        }
+        if (body.lessonId !== void 0) {
+          const lessonId = String(body.lessonId || "").trim() || null;
+          if (lessonId) {
+            const lesson = await env.DB.prepare("SELECT id FROM lessons WHERE id = ? AND teacher_id = ?").bind(lessonId, session.user_id).first();
+            if (!lesson) return json({ error: "Lesson not found" }, 404, cors);
+          }
+          addField("lesson_id", lessonId);
+        }
+        if (body.startsAt !== void 0) {
+          const startsAt2 = String(body.startsAt || "").trim() || null;
+          if (startsAt2 && !Number.isFinite(Date.parse(startsAt2))) return json({ error: "Invalid start date" }, 400, cors);
+          addField("starts_at", startsAt2);
+        }
+        if (body.dueAt !== void 0) {
+          const dueAt2 = String(body.dueAt || "").trim() || null;
+          if (dueAt2 && !Number.isFinite(Date.parse(dueAt2))) return json({ error: "Invalid due date" }, 400, cors);
+          addField("due_at", dueAt2);
+        }
+        if (body.maxAttempts !== void 0) {
+          const maxAttempts = Number(body.maxAttempts);
+          if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 20) return json({ error: "Attempts must be between 1 and 20" }, 400, cors);
+          addField("max_attempts", maxAttempts);
+        }
+        if (body.totalPoints !== void 0) {
+          const totalPoints = Number(body.totalPoints);
+          if (!Number.isInteger(totalPoints) || totalPoints < 1 || totalPoints > 1e4) return json({ error: "Total points must be between 1 and 10000" }, 400, cors);
+          addField("total_points", totalPoints);
+        }
+        if (body.allowLate !== void 0) addField("allow_late", body.allowLate ? 1 : 0);
+        if (body.showGrades !== void 0) {
+          if (typeof body.showGrades !== "boolean") return json({ error: "showGrades must be a boolean" }, 400, cors);
+          addField("show_grades", body.showGrades ? 1 : 0);
+        }
+        if (body.showAnswers !== void 0) {
+          if (typeof body.showAnswers !== "boolean") return json({ error: "showAnswers must be a boolean" }, 400, cors);
+          addField("show_answers", body.showAnswers ? 1 : 0);
+        }
+        const startsAt = body.startsAt === void 0 ? current.starts_at : String(body.startsAt || "").trim() || null;
+        const dueAt = body.dueAt === void 0 ? current.due_at : String(body.dueAt || "").trim() || null;
+        const status = body.status === void 0 ? null : body.status;
+        if (status === "scheduled" && !startsAt) return json({ error: "A scheduled activity needs a start date" }, 400, cors);
+        if (startsAt && dueAt && Date.parse(dueAt) <= Date.parse(startsAt)) {
+          return json({ error: "Due date must be later than the start date" }, 400, cors);
+        }
+        const statements = [];
+        if (fields.length) {
+          fields.push("updated_at = ?");
+          values.push((/* @__PURE__ */ new Date()).toISOString(), activityId, session.user_id);
+          statements.push(env.DB.prepare(
+            `UPDATE activities SET ${fields.join(", ")} WHERE id = ? AND teacher_id = ?`
+          ).bind(...values));
+        }
+        if (body.classIds !== void 0) {
+          if (!Array.isArray(body.classIds) || body.classIds.some((id) => typeof id !== "string")) {
+            return json({ error: "classIds must be an array of class ids" }, 400, cors);
+          }
+          const classIds = [...new Set(body.classIds)];
+          if (classIds.length) {
+            const placeholders = classIds.map(() => "?").join(", ");
+            const owned = await env.DB.prepare(
+              `SELECT COUNT(*) AS count FROM classes WHERE teacher_id = ? AND id IN (${placeholders})`
+            ).bind(session.user_id, ...classIds).first();
+            if (Number(owned?.count || 0) !== classIds.length) return json({ error: "One or more classes were not found" }, 404, cors);
+          }
+          statements.push(env.DB.prepare("DELETE FROM activity_classes WHERE activity_id = ?").bind(activityId));
+          for (const classId of classIds) {
+            statements.push(env.DB.prepare(
+              "INSERT INTO activity_classes (activity_id, class_id) VALUES (?, ?)"
+            ).bind(activityId, classId));
+          }
+        }
+        if (!statements.length) return json({ error: "No activity changes were supplied" }, 400, cors);
+        await env.DB.batch(statements);
+        return json({ ok: true }, 200, cors);
+      }
+      if (url.pathname === "/api/questions" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const prompt = String(body.prompt || "").trim();
+        const code = String(body.code || "").trim();
+        if (!prompt || prompt.length > 5e3 || !code || code.length > 80) return json({ error: "Question code and prompt are required and within length limits" }, 400, cors);
+        if (body.activityId) {
+          const owned = await env.DB.prepare("SELECT id FROM activities WHERE id = ? AND teacher_id = ?").bind(String(body.activityId), session.user_id).first();
+          if (!owned) return json({ error: "Activity not found" }, 404, cors);
+        }
+        if (body.lessonId) {
+          const owned = await env.DB.prepare("SELECT id FROM lessons WHERE id = ? AND teacher_id = ?").bind(String(body.lessonId), session.user_id).first();
+          if (!owned) return json({ error: "Lesson not found" }, 404, cors);
+        }
+        const type = [
+          "multiple_choice",
+          "true_false",
+          "short_answer",
+          "long_answer",
+          "fill_blank",
+          "matching",
+          "ordering",
+          "translation",
+          "written",
+          "image",
+          "file",
+          "audio"
+        ].includes(body.type) ? body.type : "written";
+        const points = body.points === void 0 ? 1 : Number(body.points);
+        if (!Number.isInteger(points) || points < 1 || points > 1e3) return json({ error: "Question points must be between 1 and 1000" }, 400, cors);
+        const options = body.options === void 0 ? [] : body.options;
+        if (!Array.isArray(options) || options.some((option) => !option || typeof option.text !== "string" || !option.text.trim() || option.text.length > 500)) {
+          return json({ error: "Question options must contain non-empty text up to 500 characters" }, 400, cors);
+        }
+        if (["multiple_choice", "true_false"].includes(type) && (options.length < 2 || options.filter((option) => option.isCorrect === true).length !== 1)) {
+          return json({ error: "Objective questions need at least two options and exactly one correct answer" }, 400, cors);
+        }
+        let mediaUrl = null;
+        if (typeof body.mediaUrl === "string" && body.mediaUrl.trim()) {
+          try {
+            const mediaUrlParsed = new URL(body.mediaUrl.trim());
+            if (!["http:", "https:"].includes(mediaUrlParsed.protocol)) throw new Error();
+            mediaUrl = mediaUrlParsed.toString();
+          } catch {
+            return json({ error: "Question mediaUrl must be a valid HTTP or HTTPS URL" }, 400, cors);
+          }
+        }
+        const id = randomId("question-");
+        const statements = [env.DB.prepare(`
+          INSERT INTO questions (id, teacher_id, code, activity_id, lesson_id, prompt, type, points, correct_answer, explanation, alternatives, source_references, media_url, sort_order)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).bind(
+          id,
+          session.user_id,
+          code,
+          body.activityId ? String(body.activityId) : null,
+          body.lessonId ? String(body.lessonId) : null,
+          prompt,
+          type,
+          points,
+          typeof body.correctAnswer === "string" ? body.correctAnswer : null,
+          typeof body.explanation === "string" ? body.explanation : null,
+          typeof body.alternatives === "string" ? body.alternatives : null,
+          typeof body.references === "string" ? body.references : null,
+          mediaUrl,
+          Number.isInteger(body.sortOrder) ? body.sortOrder : 0
+        )];
+        options.forEach((option, index) => {
+          statements.push(env.DB.prepare(`
+            INSERT INTO question_options (id, question_id, text, is_correct, sort_order)
+            VALUES (?, ?, ?, ?, ?)
+          `).bind(
+            randomId("option-"),
+            id,
+            String(option.text).trim(),
+            option.isCorrect === true ? 1 : 0,
+            Number.isInteger(option.sortOrder) ? option.sortOrder : index
+          ));
+        });
+        try {
+          await env.DB.batch(statements);
+        } catch (error) {
+          if (String(error.message).includes("UNIQUE")) return json({ error: "Question code already exists" }, 409, cors);
+          throw error;
+        }
+        return json({ ok: true, question: { id, code, prompt, type } }, 201, cors);
+      }
+      if (url.pathname.startsWith("/api/activities/") && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session) return json({ error: "Authentication required" }, 401, cors);
+        const activityId = decodeURIComponent(url.pathname.slice("/api/activities/".length));
+        const activity = session.role === "teacher" ? await env.DB.prepare("SELECT * FROM activities WHERE id = ? AND teacher_id = ?").bind(activityId, session.user_id).first() : await env.DB.prepare(`
+              SELECT a.* FROM activities a
+              JOIN students s ON s.id = ? AND s.teacher_id = a.teacher_id
+              WHERE a.id = ? AND (
+                  a.status = 'published'
+                  OR (a.status = 'scheduled' AND a.starts_at IS NOT NULL AND a.starts_at <= ?)
+                )
+                AND (
+                  NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
+                  OR EXISTS (
+                    SELECT 1 FROM activity_classes ac
+                    JOIN classes c ON c.id = ac.class_id AND c.active = 1
+                    JOIN class_students cs ON cs.class_id = ac.class_id
+                    WHERE ac.activity_id = a.id AND cs.student_id = s.id
+                  )
+                )
+            `).bind(session.user_id, activityId, (/* @__PURE__ */ new Date()).toISOString()).first();
+        if (!activity) return json({ error: "Activity not found" }, 404, cors);
+        const now = Date.now();
+        if (session.role === "student" && (activity.starts_at && now < Date.parse(activity.starts_at) || activity.due_at && now > Date.parse(activity.due_at) && !activity.allow_late)) {
+          return json({ error: "Activity is not currently available" }, 403, cors);
+        }
+        const questions = session.role === "teacher" ? await env.DB.prepare(`
+              SELECT id, code, prompt, type, points, correct_answer, explanation, alternatives,
+                     source_references, sort_order
+              FROM questions WHERE activity_id = ? ORDER BY sort_order
+            `).bind(activityId).all() : await env.DB.prepare(`
+              SELECT id, code, prompt, type, points, media_url, sort_order
+              FROM questions WHERE activity_id = ? ORDER BY sort_order
+            `).bind(activityId).all();
+        const safeQuestions = [];
+        for (const question of questions.results || []) {
+          const options = session.role === "teacher" ? await env.DB.prepare(
+            "SELECT id, text, is_correct, sort_order FROM question_options WHERE question_id = ? ORDER BY sort_order"
+          ).bind(question.id).all() : await env.DB.prepare(
+            "SELECT id, text, sort_order FROM question_options WHERE question_id = ? ORDER BY sort_order"
+          ).bind(question.id).all();
+          safeQuestions.push({ ...question, options: options.results || [] });
+        }
+        return json({ activity, questions: safeQuestions }, 200, cors);
+      }
+      if (url.pathname.startsWith("/api/submissions/") && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session) return json({ error: "Authentication required" }, 401, cors);
+        const submissionId = decodeURIComponent(url.pathname.slice("/api/submissions/".length));
+        const submission = session.role === "teacher" ? await env.DB.prepare(`
+              SELECT s.id, s.activity_id, s.student_id, st.name AS student_name, s.attempt_number,
+                     s.status, s.started_at, s.submitted_at, s.ended_at,
+                     g.score, g.max_score, g.graded_at
+              FROM submissions s
+              JOIN activities a ON a.id = s.activity_id
+              JOIN students st ON st.id = s.student_id
+              LEFT JOIN grades g ON g.submission_id = s.id
+              WHERE s.id = ? AND a.teacher_id = ? AND s.status != 'draft'
+            `).bind(submissionId, session.user_id).first() : await env.DB.prepare(`
+              SELECT s.id, s.activity_id, s.student_id, s.attempt_number, s.status,
+                     s.started_at, s.submitted_at, s.ended_at,
+                     a.show_answers,
+                     CASE WHEN a.show_grades = 1 THEN g.score ELSE NULL END AS score,
+                     CASE WHEN a.show_grades = 1 THEN g.max_score ELSE NULL END AS max_score,
+                     CASE WHEN a.show_grades = 1 THEN g.graded_at ELSE NULL END AS graded_at
+              FROM submissions s
+              JOIN activities a ON a.id = s.activity_id
+              JOIN students st ON st.id = s.student_id AND a.teacher_id = st.teacher_id
+              LEFT JOIN grades g ON g.submission_id = s.id
+              WHERE s.id = ? AND s.student_id = ?
+            `).bind(submissionId, session.user_id).first();
+        if (!submission) return json({ error: "Submission not found" }, 404, cors);
+        const answers = await env.DB.prepare(`
+          SELECT an.id, an.question_id, an.answer_json, an.selected_option_id, an.text_answer,
+                 an.media_url, an.is_correct, an.points_awarded,
+                 q.prompt, q.type, q.points, q.correct_answer
+          FROM answers an
+          JOIN questions q ON q.id = an.question_id
+          WHERE an.submission_id = ?
+          ORDER BY q.sort_order
+        `).bind(submissionId).all();
+        const result = (answers.results || []).map((answer) => {
+          const visibleAnswer = session.role === "teacher" ? answer : submission.show_answers ? (({ is_correct, points_awarded, ...safe }) => safe)(answer) : (({ correct_answer, is_correct, points_awarded, ...safe }) => safe)(answer);
+          return visibleAnswer;
+        });
+        if (session.role === "teacher") {
+          for (const answer of result) {
+            const options = await env.DB.prepare(
+              "SELECT id, text, is_correct FROM question_options WHERE question_id = ? ORDER BY sort_order"
+            ).bind(answer.question_id).all();
+            answer.options = options.results || [];
+          }
+        } else {
+          for (const answer of result) {
+            const options = await env.DB.prepare(
+              "SELECT id, text FROM question_options WHERE question_id = ? ORDER BY sort_order"
+            ).bind(answer.question_id).all();
+            answer.options = options.results || [];
+          }
+        }
+        return json({ submission, answers: result }, 200, cors);
+      }
+      if (url.pathname === "/api/submissions/draft" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "student") return json({ error: "Student authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const activityId = String(body.activityId || "");
+        const clientSubmissionId = String(body.clientSubmissionId || body.operationId || "").trim();
+        if (clientSubmissionId && (clientSubmissionId.length > 128 || !/^[A-Za-z0-9._:-]+$/.test(clientSubmissionId))) {
+          return json({ error: "clientSubmissionId contains unsupported characters or is too long" }, 400, cors);
+        }
+        if (!activityId || !Array.isArray(body.answers) || body.answers.some((answer) => !answer || typeof answer.questionId !== "string")) {
+          return json({ error: "activityId and a valid answers array are required" }, 400, cors);
+        }
+        const now = /* @__PURE__ */ new Date();
+        const activity = await env.DB.prepare(`
+          SELECT a.id, a.teacher_id, a.max_attempts, a.starts_at, a.due_at, a.allow_late
+          FROM activities a
+          JOIN students s ON s.id = ? AND s.teacher_id = a.teacher_id
+          WHERE a.id = ? AND (
+              a.status = 'published'
+              OR (a.status = 'scheduled' AND a.starts_at IS NOT NULL AND a.starts_at <= ?)
+            )
+            AND (
+              NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
+              OR EXISTS (
+                SELECT 1 FROM activity_classes ac
+                JOIN classes c ON c.id = ac.class_id AND c.active = 1
+                JOIN class_students cs ON cs.class_id = ac.class_id
+                WHERE ac.activity_id = a.id AND cs.student_id = s.id
+              )
+            )
+        `).bind(session.user_id, activityId, now.toISOString()).first();
+        if (!activity) return json({ error: "Activity not found" }, 404, cors);
+        if (activity.starts_at && now.getTime() < Date.parse(activity.starts_at) || activity.due_at && now.getTime() > Date.parse(activity.due_at) && !activity.allow_late) {
+          return json({ error: "Activity is not currently available" }, 409, cors);
+        }
+        const questionResult = await env.DB.prepare(
+          "SELECT id, type FROM questions WHERE activity_id = ? ORDER BY sort_order"
+        ).bind(activityId).all();
+        const questionsById = new Map((questionResult.results || []).map((question) => [question.id, question]));
+        const optionResult = await env.DB.prepare(`
+          SELECT qo.id, qo.question_id
+          FROM question_options qo
+          JOIN questions q ON q.id = qo.question_id
+          WHERE q.activity_id = ?
+        `).bind(activityId).all();
+        const optionsById = new Map((optionResult.results || []).map((option) => [option.id, option]));
+        const answerMap = /* @__PURE__ */ new Map();
+        for (const answer of body.answers) {
+          const question = questionsById.get(answer.questionId);
+          if (!question || answerMap.has(answer.questionId)) {
+            return json({ error: "An answer references an invalid or duplicate question" }, 400, cors);
+          }
+          const optionId = typeof answer.optionId === "string" && answer.optionId ? answer.optionId : null;
+          if (optionId && optionsById.get(optionId)?.question_id !== answer.questionId) {
+            return json({ error: "Selected option does not belong to its question" }, 400, cors);
+          }
+          const text = typeof answer.text === "string" ? answer.text : "";
+          const answerJson = answer.answerJson === void 0 ? null : JSON.stringify(answer.answerJson);
+          if (text.length > 1e4 || answerJson && answerJson.length > 1e4) {
+            return json({ error: "An answer exceeds the allowed size" }, 413, cors);
+          }
+          const mediaId = typeof answer.mediaId === "string" && answer.mediaId ? answer.mediaId : null;
+          if (mediaId) {
+            const submissionPrefix = `submissions/${session.user_id}/`;
+            const ownedMedia = await env.DB.prepare(`
+              SELECT id FROM media
+              WHERE id = ? AND teacher_id = ? AND substr(r2_key, 1, ?) = ?
+            `).bind(mediaId, session.teacher_id, submissionPrefix.length, submissionPrefix).first();
+            if (!ownedMedia) return json({ error: "Answer file not found" }, 404, cors);
+          }
+          if (optionId || text.trim() || answerJson || mediaId) {
+            answerMap.set(answer.questionId, { optionId, text, answerJson, mediaId });
+          }
+        }
+        const existingDraft = await env.DB.prepare(`
+          SELECT id, attempt_number, started_at FROM submissions
+          WHERE activity_id = ? AND student_id = ? AND status = 'draft'
+          ORDER BY updated_at DESC LIMIT 1
+        `).bind(activityId, session.user_id).first();
+        let submissionId = existingDraft?.id;
+        let attemptNumber = Number(existingDraft?.attempt_number || 0);
+        const statements = [];
+        if (existingDraft) {
+          statements.push(env.DB.prepare("DELETE FROM answers WHERE submission_id = ?").bind(submissionId));
+          statements.push(env.DB.prepare(`
+            UPDATE submissions SET updated_at = ?, client_submission_id = COALESCE(client_submission_id, ?)
+            WHERE id = ? AND student_id = ? AND status = 'draft'
+          `).bind(now.toISOString(), clientSubmissionId || null, submissionId, session.user_id));
+        } else {
+          const attempt = await env.DB.prepare(
+            "SELECT COUNT(*) AS count FROM submissions WHERE activity_id = ? AND student_id = ?"
+          ).bind(activityId, session.user_id).first();
+          attemptNumber = Number(attempt?.count || 0) + 1;
+          if (attemptNumber > activity.max_attempts) return json({ error: "Maximum attempts reached" }, 409, cors);
+          submissionId = randomId("submission-");
+          statements.push(env.DB.prepare(`
+            INSERT INTO submissions (id, activity_id, student_id, attempt_number, status, started_at, submitted_at, ended_at, updated_at, client_submission_id)
+            VALUES (?, ?, ?, ?, 'draft', ?, NULL, NULL, ?, ?)
+          `).bind(submissionId, activityId, session.user_id, attemptNumber, now.toISOString(), now.toISOString(), clientSubmissionId || null));
+        }
+        for (const question of questionResult.results || []) {
+          const answer = answerMap.get(question.id);
+          if (!answer) continue;
+          statements.push(env.DB.prepare(`
+            INSERT INTO answers (id, submission_id, question_id, answer_json, selected_option_id,
+                                 text_answer, media_url, is_correct, points_awarded)
+            VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+          `).bind(
+            randomId("answer-"),
+            submissionId,
+            question.id,
+            answer.answerJson,
+            answer.optionId,
+            answer.text || null,
+            answer.mediaId ? `/api/media/${encodeURIComponent(answer.mediaId)}` : null
+          ));
+        }
+        await env.DB.batch(statements);
+        return json({ ok: true, submissionId, attemptNumber, status: "draft" }, 200, cors);
+      }
+      if (url.pathname === "/api/submissions" && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session) return json({ error: "Authentication required" }, 401, cors);
+        const { page, limit, offset } = parsePagination(url);
+        const activityId = String(url.searchParams.get("activityId") || "");
+        if (session.role === "teacher") {
+          if (!activityId) return json({ error: "activityId is required" }, 400, cors);
+          const owned = await env.DB.prepare("SELECT id FROM activities WHERE id = ? AND teacher_id = ?").bind(activityId, session.user_id).first();
+          if (!owned) return json({ error: "Activity not found" }, 404, cors);
+          const count2 = await env.DB.prepare(
+            "SELECT COUNT(*) AS count FROM submissions s JOIN activities a ON a.id = s.activity_id WHERE s.activity_id = ? AND s.status != 'draft' AND a.teacher_id = ?"
+          ).bind(activityId, session.user_id).first();
+          const rows2 = await env.DB.prepare(`
+            SELECT s.id, s.activity_id, s.student_id, st.name AS student_name, s.attempt_number,
+                   s.status, s.submitted_at, s.created_at,
+                   g.score, g.max_score, g.graded_at
+            FROM submissions s
+            JOIN students st ON st.id = s.student_id
+            LEFT JOIN grades g ON g.submission_id = s.id
+            WHERE s.activity_id = ? AND s.status != 'draft'
+            ORDER BY s.submitted_at DESC, s.created_at DESC LIMIT ? OFFSET ?
+          `).bind(activityId, limit, offset).all();
+          return json({ submissions: rows2.results || [], pagination: paginationMeta(count2?.count, page, limit) }, 200, cors);
+        }
+        const rows = activityId ? await env.DB.prepare(`
+              SELECT s.id, s.activity_id, a.name AS activity_name, a.kind, a.due_at,
+                     s.attempt_number, s.status, s.submitted_at, s.created_at,
+                     CASE WHEN a.show_grades = 1 THEN g.score ELSE NULL END AS score,
+                     CASE WHEN a.show_grades = 1 THEN g.max_score ELSE NULL END AS max_score,
+                     CASE WHEN a.show_grades = 1 THEN g.graded_at ELSE NULL END AS graded_at
+              FROM submissions s
+              JOIN activities a ON a.id = s.activity_id
+              JOIN students st ON st.id = s.student_id
+              WHERE s.activity_id = ? AND s.student_id = ? AND a.teacher_id = st.teacher_id
+              ORDER BY s.attempt_number DESC LIMIT ? OFFSET ?
+            `).bind(activityId, session.user_id, limit, offset).all() : await env.DB.prepare(`
+              SELECT s.id, s.activity_id, a.name AS activity_name, a.kind, a.due_at,
+                     s.attempt_number, s.status, s.submitted_at, s.created_at,
+                     CASE WHEN a.show_grades = 1 THEN g.score ELSE NULL END AS score,
+                     CASE WHEN a.show_grades = 1 THEN g.max_score ELSE NULL END AS max_score,
+                     CASE WHEN a.show_grades = 1 THEN g.graded_at ELSE NULL END AS graded_at
+              FROM submissions s
+              JOIN activities a ON a.id = s.activity_id
+              JOIN students st ON st.id = s.student_id
+              WHERE s.student_id = ? AND a.teacher_id = st.teacher_id
+              ORDER BY COALESCE(s.submitted_at, s.updated_at) DESC LIMIT ? OFFSET ?
+            `).bind(session.user_id, limit, offset).all();
+        const count = activityId ? await env.DB.prepare("SELECT COUNT(*) AS count FROM submissions WHERE student_id = ? AND activity_id = ?").bind(session.user_id, activityId).first() : await env.DB.prepare("SELECT COUNT(*) AS count FROM submissions WHERE student_id = ?").bind(session.user_id).first();
+        return json({ submissions: rows.results || [], pagination: paginationMeta(count?.count, page, limit) }, 200, cors);
+      }
+      if (url.pathname === "/api/submissions" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "student") return json({ error: "Student authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const activityId = String(body.activityId || "");
+        if (!activityId) return json({ error: "activityId is required" }, 400, cors);
+        const clientSubmissionId = String(body.clientSubmissionId || body.operationId || "").trim();
+        if (clientSubmissionId && (clientSubmissionId.length > 128 || !/^[A-Za-z0-9._:-]+$/.test(clientSubmissionId))) {
+          return json({ error: "clientSubmissionId contains unsupported characters or is too long" }, 400, cors);
+        }
+        if (clientSubmissionId) {
+          const existingSubmission = await env.DB.prepare(`
+            SELECT s.id, s.attempt_number, s.status, g.score, g.max_score, a.show_grades
+            FROM submissions s
+            JOIN activities a ON a.id = s.activity_id
+            LEFT JOIN grades g ON g.submission_id = s.id
+            WHERE s.activity_id = ? AND s.student_id = ? AND s.client_submission_id = ?
+          `).bind(activityId, session.user_id, clientSubmissionId).first();
+          if (existingSubmission) {
+            return json({
+              ok: true,
+              idempotentReplay: true,
+              submissionId: existingSubmission.id,
+              attemptNumber: existingSubmission.attempt_number,
+              status: existingSubmission.status,
+              autoGraded: existingSubmission.status === "graded",
+              score: existingSubmission.status === "graded" && existingSubmission.show_grades ? existingSubmission.score : null
+            }, 200, cors);
+          }
+        }
+        const activity = await env.DB.prepare(`
+          SELECT a.id, a.teacher_id, a.max_attempts, a.starts_at, a.due_at, a.allow_late, a.show_grades FROM activities a
+          JOIN students s ON s.id = ? AND s.teacher_id = a.teacher_id
+          WHERE a.id = ? AND (
+              a.status = 'published'
+              OR (a.status = 'scheduled' AND a.starts_at IS NOT NULL AND a.starts_at <= ?)
+            )
+            AND (
+              NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
+              OR EXISTS (
+                SELECT 1 FROM activity_classes ac
+                JOIN classes c ON c.id = ac.class_id AND c.active = 1
+                JOIN class_students cs ON cs.class_id = ac.class_id
+                WHERE ac.activity_id = a.id AND cs.student_id = s.id
+              )
+            )
+        `).bind(session.user_id, activityId, (/* @__PURE__ */ new Date()).toISOString()).first();
+        if (!activity) return json({ error: "Activity not found" }, 404, cors);
+        const now = Date.now();
+        if (activity.starts_at && now < Date.parse(activity.starts_at)) {
+          return json({ error: "Activity has not started yet" }, 409, cors);
+        }
+        if (activity.due_at && now > Date.parse(activity.due_at) && !activity.allow_late) {
+          return json({ error: "The submission deadline has passed" }, 409, cors);
+        }
+        const existingDraft = await env.DB.prepare(`
+          SELECT id, attempt_number FROM submissions
+          WHERE activity_id = ? AND student_id = ? AND status = 'draft'
+          ORDER BY updated_at DESC LIMIT 1
+        `).bind(activityId, session.user_id).first();
+        const attempt = existingDraft ? null : await env.DB.prepare(
+          "SELECT COUNT(*) AS count FROM submissions WHERE activity_id = ? AND student_id = ?"
+        ).bind(activityId, session.user_id).first();
+        const attemptNumber = existingDraft ? Number(existingDraft.attempt_number) : Number(attempt?.count || 0) + 1;
+        if (attemptNumber > activity.max_attempts) return json({ error: "Maximum attempts reached" }, 409, cors);
+        const submissionId = existingDraft?.id || randomId("submission-");
+        const answerRows = Array.isArray(body.answers) ? body.answers : [];
+        if (!Array.isArray(body.answers) || answerRows.some((answer) => !answer || typeof answer.questionId !== "string")) {
+          return json({ error: "answers must be an array of valid answers" }, 400, cors);
+        }
+        const questionResult = await env.DB.prepare(
+          "SELECT id, type, points, correct_answer, alternatives FROM questions WHERE activity_id = ? ORDER BY sort_order"
+        ).bind(activityId).all();
+        const questions = questionResult.results || [];
+        const questionsById = new Map(questions.map((question) => [question.id, question]));
+        const optionsResult = await env.DB.prepare(`
+          SELECT qo.id, qo.question_id, qo.is_correct
+          FROM question_options qo
+          JOIN questions q ON q.id = qo.question_id
+          WHERE q.activity_id = ?
+        `).bind(activityId).all();
+        const optionsById = new Map((optionsResult.results || []).map((option) => [option.id, option]));
+        const submittedByQuestion = /* @__PURE__ */ new Map();
+        for (const answer of answerRows) {
+          if (submittedByQuestion.has(answer.questionId) || !questionsById.has(answer.questionId)) {
+            return json({ error: "An answer references an invalid or duplicate question" }, 400, cors);
+          }
+          const selectedOptionId = typeof answer.optionId === "string" && answer.optionId ? answer.optionId : null;
+          if (selectedOptionId && optionsById.get(selectedOptionId)?.question_id !== answer.questionId) {
+            return json({ error: "Selected option does not belong to its question" }, 400, cors);
+          }
+          const text = typeof answer.text === "string" ? answer.text : "";
+          const answerJson = answer.answerJson === void 0 ? null : JSON.stringify(answer.answerJson);
+          if (text.length > 1e4 || answerJson && answerJson.length > 1e4) {
+            return json({ error: "An answer exceeds the allowed size" }, 413, cors);
+          }
+          const mediaId = typeof answer.mediaId === "string" ? answer.mediaId : null;
+          if (mediaId) {
+            const submissionPrefix = `submissions/${session.user_id}/`;
+            const ownedMedia = await env.DB.prepare(`
+              SELECT id FROM media
+              WHERE id = ? AND teacher_id = ?
+                AND substr(r2_key, 1, ?) = ?
+            `).bind(mediaId, session.teacher_id, submissionPrefix.length, submissionPrefix).first();
+            if (!ownedMedia) return json({ error: "Answer file not found" }, 404, cors);
+          }
+          submittedByQuestion.set(answer.questionId, { selectedOptionId, text, answerJson, mediaId });
+        }
+        const objectiveTypes = ["multiple_choice", "true_false", "short_answer", "fill_blank", "translation", "matching", "ordering"];
+        const objectiveOnly = questions.length > 0 && questions.every((question) => objectiveTypes.includes(question.type));
+        let score = 0;
+        const timestamp = (/* @__PURE__ */ new Date()).toISOString();
+        const statements = existingDraft ? [
+          env.DB.prepare("DELETE FROM answers WHERE submission_id = ?").bind(submissionId),
+          env.DB.prepare(`
+                UPDATE submissions SET status = ?, submitted_at = ?, ended_at = ?, updated_at = ?, client_submission_id = COALESCE(client_submission_id, ?)
+                WHERE id = ? AND student_id = ? AND status = 'draft'
+              `).bind(objectiveOnly ? "graded" : "submitted", timestamp, timestamp, timestamp, clientSubmissionId || null, submissionId, session.user_id)
+        ] : [env.DB.prepare(`
+              INSERT INTO submissions (id, activity_id, student_id, attempt_number, status, started_at, submitted_at, ended_at, updated_at, client_submission_id)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `).bind(
+          submissionId,
+          activityId,
+          session.user_id,
+          attemptNumber,
+          objectiveOnly ? "graded" : "submitted",
+          timestamp,
+          timestamp,
+          timestamp,
+          timestamp,
+          clientSubmissionId || null
+        )];
+        for (const question of questions) {
+          const answer = submittedByQuestion.get(question.id);
+          let correct = null;
+          let pointsAwarded = null;
+          if (["multiple_choice", "true_false"].includes(question.type)) {
+            correct = Boolean(answer?.selectedOptionId && optionsById.get(answer.selectedOptionId)?.is_correct);
+            pointsAwarded = correct ? question.points : 0;
+            score += pointsAwarded;
+          }
+          if (["short_answer", "fill_blank", "translation"].includes(question.type)) {
+            const submitted = normalizedAnswerText(answer?.text);
+            let accepted = [];
+            try {
+              const parsed = JSON.parse(question.correct_answer || "[]");
+              if (Array.isArray(parsed)) accepted = parsed.map(normalizedAnswerText);
+            } catch {
+              accepted = String(question.correct_answer || "").split(/\r?\n/).map(normalizedAnswerText).filter(Boolean);
+            }
+            if (!accepted.length && question.alternatives) {
+              accepted = String(question.alternatives).split(/\r?\n/).map(normalizedAnswerText).filter(Boolean);
+            }
+            correct = submitted && accepted.includes(submitted);
+            pointsAwarded = correct ? question.points : 0;
+            score += pointsAwarded;
+          }
+          if (["matching", "ordering"].includes(question.type)) {
+            let submittedAnswer = null;
+            try {
+              submittedAnswer = answer?.answerJson ? JSON.parse(answer.answerJson) : null;
+            } catch {
+              submittedAnswer = null;
+            }
+            let acceptedAnswer = null;
+            try {
+              acceptedAnswer = question.correct_answer ? JSON.parse(question.correct_answer) : null;
+            } catch {
+              acceptedAnswer = null;
+            }
+            correct = Array.isArray(submittedAnswer) && Array.isArray(acceptedAnswer) && JSON.stringify(submittedAnswer) === JSON.stringify(acceptedAnswer);
+            pointsAwarded = correct ? question.points : 0;
+            score += pointsAwarded;
+          }
+          if (answer) {
+            statements.push(env.DB.prepare(`
+              INSERT INTO answers (id, submission_id, question_id, answer_json, selected_option_id,
+                                   text_answer, media_url, is_correct, points_awarded)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `).bind(
+              randomId("answer-"),
+              submissionId,
+              question.id,
+              answer.answerJson,
+              answer.selectedOptionId,
+              answer.text || null,
+              answer.mediaId ? `/api/media/${encodeURIComponent(answer.mediaId)}` : null,
+              correct === null ? null : correct ? 1 : 0,
+              pointsAwarded
+            ));
+          }
+        }
+        if (objectiveOnly) {
+          const maxScore = questions.reduce((total, question) => total + question.points, 0);
+          statements.push(env.DB.prepare(`
+            INSERT INTO grades (id, submission_id, teacher_id, score, max_score, graded_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+          `).bind(randomId("grade-"), submissionId, activity.teacher_id, score, maxScore, timestamp, timestamp));
+          statements.push(env.DB.prepare("UPDATE submissions SET status = 'graded' WHERE id = ?").bind(submissionId));
+          statements.push(env.DB.prepare(
+            "INSERT INTO notifications (id, recipient_role, recipient_id, text) VALUES (?, 'student', ?, ?)"
+          ).bind(randomId("notice-"), session.user_id, "\u062A\u0645 \u062A\u0635\u062D\u064A\u062D \u0627\u0644\u0627\u062E\u062A\u0628\u0627\u0631 \u062A\u0644\u0642\u0627\u0626\u064A\u064B\u0627."));
+        }
+        statements.push(env.DB.prepare(
+          "INSERT INTO notifications (id, recipient_role, recipient_id, text) SELECT ?, 'teacher', teacher_id, ? FROM activities WHERE id = ?"
+        ).bind(randomId("notice-"), "\u062A\u0633\u0644\u064A\u0645 \u062C\u062F\u064A\u062F \u0645\u0646 \u0637\u0627\u0644\u0628 \u0644\u0644\u0646\u0634\u0627\u0637", activityId));
+        await env.DB.batch(statements);
+        return json({
+          ok: true,
+          submissionId,
+          attemptNumber,
+          autoGraded: objectiveOnly,
+          score: objectiveOnly && activity.show_grades ? score : null
+        }, 201, cors);
+      }
+      if (url.pathname === "/api/reports" && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session) return json({ error: "Authentication required" }, 401, cors);
+        const now = (/* @__PURE__ */ new Date()).toISOString();
+        const requestedStudentId = String(url.searchParams.get("studentId") || "");
+        const requestedClassId = String(url.searchParams.get("classId") || "");
+        if (session.role === "student") {
+          const studentId = session.user_id;
+          const [gradeRows, progressRows, activityRows, overdueRows, feedbackRows] = await Promise.all([
+            env.DB.prepare(`
+              SELECT a.id AS activity_id, a.name AS activity_name, a.kind,
+                     a.total_points, MAX(g.score) AS score, g.max_score,
+                     COUNT(DISTINCT s.id) AS attempts,
+                     MAX(s.submitted_at) AS submitted_at
+              FROM submissions s
+              JOIN activities a ON a.id = s.activity_id
+              LEFT JOIN grades g ON g.submission_id = s.id
+              WHERE s.student_id = ? AND s.status != 'draft'
+              GROUP BY a.id
+              ORDER BY submitted_at DESC
+            `).bind(studentId).all(),
+            env.DB.prepare(`
+              SELECT l.id AS lesson_id, l.name AS lesson_name, lp.status,
+                     lp.progress_percent, lp.updated_at
+              FROM lesson_progress lp
+              JOIN lessons l ON l.id = lp.lesson_id
+              WHERE lp.student_id = ? AND l.teacher_id = ?
+              ORDER BY lp.updated_at DESC
+            `).bind(studentId, session.teacher_id).all(),
+            env.DB.prepare(`
+              SELECT COUNT(*) AS count
+              FROM submissions s
+              JOIN activities a ON a.id = s.activity_id
+              JOIN students st ON st.id = s.student_id
+              WHERE s.student_id = ? AND s.status != 'draft' AND a.teacher_id = st.teacher_id
+            `).bind(studentId).first(),
+            env.DB.prepare(`
+              SELECT COUNT(*) AS count
+              FROM activities a
+              JOIN students st ON st.id = ?
+              WHERE a.teacher_id = st.teacher_id
+                AND a.status IN ('published', 'scheduled')
+                AND a.due_at IS NOT NULL AND a.due_at < ?
+                AND (
+                  NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
+                  OR EXISTS (
+                    SELECT 1 FROM activity_classes ac
+                    JOIN class_students cs ON cs.class_id = ac.class_id
+                    WHERE ac.activity_id = a.id AND cs.student_id = ?
+                  )
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM submissions s
+                  WHERE s.activity_id = a.id AND s.student_id = ? AND s.status != 'draft'
+                )
+            `).bind(studentId, now, studentId, studentId).first(),
+            env.DB.prepare(`
+              SELECT f.id, f.content, f.created_at, a.name AS activity_name
+              FROM feedback f
+              JOIN submissions s ON s.id = f.submission_id
+              JOIN activities a ON a.id = s.activity_id
+              WHERE s.student_id = ? AND f.private = 0
+              ORDER BY f.created_at DESC LIMIT 20
+            `).bind(studentId).all()
+          ]);
+          const grades = (gradeRows.results || []).filter((grade) => grade.score !== null);
+          const percentages = grades.map((grade) => {
+            const maxScore = Number(grade.max_score || grade.total_points || 0);
+            return maxScore > 0 ? Number(grade.score) / maxScore * 100 : 0;
+          });
+          const averagePercentage = percentages.length ? Math.round(percentages.reduce((sum, value) => sum + value, 0) / percentages.length) : 0;
+          const totalScore = grades.reduce((sum, grade) => sum + Number(grade.score || 0), 0);
+          const totalMaxScore = grades.reduce((sum, grade) => sum + Number(grade.max_score || grade.total_points || 0), 0);
+          return json({
+            report: {
+              scope: "student",
+              studentId,
+              totalScore,
+              totalMaxScore,
+              averagePercentage,
+              completedActivities: Number(activityRows?.count || 0),
+              overdueActivities: Number(overdueRows?.count || 0),
+              grades: (gradeRows.results || []).map((grade) => ({
+                ...grade,
+                percentage: grade.max_score ? Math.round(Number(grade.score || 0) / Number(grade.max_score) * 100) : null
+              })),
+              lessonProgress: progressRows.results || [],
+              feedback: feedbackRows.results || []
+            }
+          }, 200, cors);
+        }
+        if (session.role !== "teacher") return json({ error: "Insufficient permissions" }, 403, cors);
+        if (requestedStudentId) {
+          const student = await env.DB.prepare(
+            "SELECT id, name, stage, level FROM students WHERE id = ? AND teacher_id = ?"
+          ).bind(requestedStudentId, session.user_id).first();
+          if (!student) return json({ error: "Student not found" }, 404, cors);
+          const [grades, progress, submissions, overdue, feedback] = await Promise.all([
+            env.DB.prepare(`
+              SELECT a.id AS activity_id, a.name AS activity_name, a.kind,
+                     a.total_points, MAX(g.score) AS score, g.max_score,
+                     COUNT(DISTINCT s.id) AS attempts,
+                     MAX(s.submitted_at) AS submitted_at
+              FROM submissions s
+              JOIN activities a ON a.id = s.activity_id
+              LEFT JOIN grades g ON g.submission_id = s.id
+              WHERE s.student_id = ? AND a.teacher_id = ? AND s.status != 'draft'
+              GROUP BY a.id ORDER BY submitted_at DESC
+            `).bind(requestedStudentId, session.user_id).all(),
+            env.DB.prepare(`
+              SELECT l.id AS lesson_id, l.name AS lesson_name, lp.status, lp.progress_percent, lp.updated_at
+              FROM lesson_progress lp JOIN lessons l ON l.id = lp.lesson_id
+              WHERE lp.student_id = ? AND l.teacher_id = ? ORDER BY lp.updated_at DESC
+            `).bind(requestedStudentId, session.user_id).all(),
+            env.DB.prepare(`
+              SELECT COUNT(*) AS count FROM submissions s
+              JOIN activities a ON a.id = s.activity_id
+              WHERE s.student_id = ? AND a.teacher_id = ? AND s.status != 'draft'
+            `).bind(requestedStudentId, session.user_id).first(),
+            env.DB.prepare(`
+              SELECT COUNT(*) AS count
+              FROM activities a
+              JOIN students st ON st.id = ?
+              WHERE a.teacher_id = ? AND a.due_at IS NOT NULL AND a.due_at < ?
+                AND (
+                  NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
+                  OR EXISTS (
+                    SELECT 1 FROM activity_classes ac
+                    JOIN class_students cs ON cs.class_id = ac.class_id
+                    WHERE ac.activity_id = a.id AND cs.student_id = ?
+                  )
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM submissions s
+                  WHERE s.activity_id = a.id AND s.student_id = ? AND s.status != 'draft'
+                )
+            `).bind(requestedStudentId, session.user_id, now, requestedStudentId, requestedStudentId).first(),
+            env.DB.prepare(`
+              SELECT f.id, f.content, f.private, f.created_at, a.name AS activity_name
+              FROM feedback f JOIN submissions s ON s.id = f.submission_id
+              JOIN activities a ON a.id = s.activity_id
+              WHERE s.student_id = ? AND a.teacher_id = ?
+              ORDER BY f.created_at DESC LIMIT 50
+            `).bind(requestedStudentId, session.user_id).all()
+          ]);
+          const scored = (grades.results || []).filter((grade) => grade.score !== null);
+          const percentages = scored.map((grade) => {
+            const maxScore = Number(grade.max_score || grade.total_points || 0);
+            return maxScore > 0 ? Number(grade.score) / maxScore * 100 : 0;
+          });
+          const averagePercentage = percentages.length ? Math.round(percentages.reduce((sum, value) => sum + value, 0) / percentages.length) : 0;
+          const totalScore = scored.reduce((sum, grade) => sum + Number(grade.score || 0), 0);
+          const totalMaxScore = scored.reduce((sum, grade) => sum + Number(grade.max_score || grade.total_points || 0), 0);
+          return json({
+            report: {
+              scope: "student",
+              student,
+              totalScore,
+              totalMaxScore,
+              averagePercentage,
+              completedActivities: Number(submissions?.count || 0),
+              overdueActivities: Number(overdue?.count || 0),
+              grades: (grades.results || []).map((grade) => ({
+                ...grade,
+                percentage: grade.max_score ? Math.round(Number(grade.score || 0) / Number(grade.max_score) * 100) : null
+              })),
+              lessonProgress: progress.results || [],
+              feedback: feedback.results || []
+            }
+          }, 200, cors);
+        }
+        if (requestedClassId) {
+          const classroom = await env.DB.prepare(
+            "SELECT id, name FROM classes WHERE id = ? AND teacher_id = ?"
+          ).bind(requestedClassId, session.user_id).first();
+          if (!classroom) return json({ error: "Class not found" }, 404, cors);
+          const students = await env.DB.prepare(`
+            WITH class_members AS (
+              SELECT st.id, st.name
+              FROM class_students cs
+              JOIN students st ON st.id = cs.student_id
+              WHERE cs.class_id = ? AND st.teacher_id = ? AND st.active = 1
+            ),
+            student_scores AS (
+              SELECT s.student_id,
+                     AVG(100.0 * g.score / g.max_score) AS average_percentage
+              FROM class_members cm
+              JOIN submissions s ON s.student_id = cm.id AND s.status != 'draft'
+              JOIN activities a ON a.id = s.activity_id AND a.teacher_id = ?
+              JOIN grades g ON g.submission_id = s.id AND g.max_score > 0
+              GROUP BY s.student_id
+            )
+            SELECT cm.id, cm.name,
+                   ROUND(COALESCE(ss.average_percentage, 0)) AS averagePercentage
+            FROM class_members cm
+            LEFT JOIN student_scores ss ON ss.student_id = cm.id
+            ORDER BY cm.name
+          `).bind(requestedClassId, session.user_id, session.user_id).all();
+          const studentReports = students.results || [];
+          const classAverage = studentReports.length ? Math.round(studentReports.reduce((sum, row) => sum + Number(row.averagePercentage || 0), 0) / studentReports.length) : 0;
+          return json({
+            report: {
+              scope: "class",
+              class: classroom,
+              classAverage,
+              students: studentReports
+            }
+          }, 200, cors);
+        }
+        const [counts, classReports] = await env.DB.batch([
+          env.DB.prepare(`
+            SELECT
+              (SELECT COUNT(*) FROM students WHERE teacher_id = ? AND active = 1) AS student_count,
+              (SELECT COUNT(*) FROM classes WHERE teacher_id = ? AND active = 1) AS class_count
+          `).bind(session.user_id, session.user_id),
+          env.DB.prepare(`
+            WITH student_scores AS (
+              SELECT st.id AS student_id,
+                     AVG(100.0 * g.score / g.max_score) AS average_percentage
+              FROM students st
+              JOIN submissions s ON s.student_id = st.id AND s.status != 'draft'
+              JOIN activities a ON a.id = s.activity_id AND a.teacher_id = ?
+              JOIN grades g ON g.submission_id = s.id AND g.max_score > 0
+              WHERE st.teacher_id = ? AND st.active = 1
+              GROUP BY st.id
+            )
+            SELECT c.id, c.name, ROUND(AVG(ss.average_percentage)) AS averagePercentage
+            FROM classes c
+            LEFT JOIN class_students cs ON cs.class_id = c.id
+            LEFT JOIN students st ON st.id = cs.student_id
+              AND st.teacher_id = c.teacher_id AND st.active = 1
+            LEFT JOIN student_scores ss ON ss.student_id = st.id
+            WHERE c.teacher_id = ? AND c.active = 1
+            GROUP BY c.id, c.name
+            ORDER BY c.name
+          `).bind(session.user_id, session.user_id, session.user_id)
+        ]);
+        const countRows = counts.results?.[0] || {};
+        return json({
+          report: {
+            scope: "overview",
+            studentCount: Number(countRows.student_count || 0),
+            classCount: Number(countRows.class_count || 0),
+            classComparison: (classReports.results || []).map((classroom) => ({
+              ...classroom,
+              averagePercentage: Number(classroom.averagePercentage || 0)
+            }))
+          }
+        }, 200, cors);
+      }
+      if (url.pathname === "/api/grades" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const submissionId = String(body.submissionId || "");
+        const score = Number(body.score);
+        const maxScore = Number(body.maxScore);
+        if (!submissionId || !Number.isFinite(score) || score < 0 || !Number.isFinite(maxScore) || maxScore <= 0 || score > maxScore) {
+          return json({ error: "Valid submissionId, score and maxScore are required" }, 400, cors);
+        }
+        const submission = await env.DB.prepare(`
+          SELECT s.id, s.student_id FROM submissions s
+          JOIN activities a ON a.id = s.activity_id
+          WHERE s.id = ? AND a.teacher_id = ? AND s.status != 'draft'
+        `).bind(submissionId, session.user_id).first();
+        if (!submission) return json({ error: "Submission not found" }, 404, cors);
+        const gradedAt = (/* @__PURE__ */ new Date()).toISOString();
+        await env.DB.prepare(`
+          INSERT INTO grades (id, submission_id, teacher_id, score, max_score, graded_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(submission_id) DO UPDATE SET
+            teacher_id = excluded.teacher_id,
+            score = excluded.score,
+            max_score = excluded.max_score,
+            graded_at = excluded.graded_at,
+            updated_at = excluded.updated_at
+        `).bind(randomId("grade-"), submissionId, session.user_id, score, maxScore, gradedAt, gradedAt).run();
+        await env.DB.prepare("UPDATE submissions SET status = 'graded', updated_at = ? WHERE id = ?").bind((/* @__PURE__ */ new Date()).toISOString(), submissionId).run();
+        await env.DB.prepare(
+          "INSERT INTO notifications (id, recipient_role, recipient_id, text) VALUES (?, 'student', ?, ?)"
+        ).bind(randomId("notice-"), submission.student_id, "\u062A\u0645 \u0627\u0639\u062A\u0645\u0627\u062F \u062F\u0631\u062C\u0629 \u0644\u062A\u0633\u0644\u064A\u0645\u0643.").run();
+        return json({ ok: true }, 200, cors);
+      }
+      if (url.pathname === "/api/grades/export.csv" && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const rows = await env.DB.prepare(`
+          SELECT st.name AS student_name, a.name AS activity_name, a.kind,
+                 s.attempt_number, s.status, g.score, g.max_score, g.graded_at,
+                 s.started_at, s.submitted_at, s.ended_at
+          FROM submissions s
+          JOIN activities a ON a.id = s.activity_id
+          JOIN students st ON st.id = s.student_id
+          LEFT JOIN grades g ON g.submission_id = s.id
+          WHERE a.teacher_id = ? AND s.status != 'draft'
+          ORDER BY st.name, a.name, s.attempt_number
+        `).bind(session.user_id).all();
+        const headings = ["\u0627\u0633\u0645 \u0627\u0644\u0637\u0627\u0644\u0628", "\u0627\u0644\u0646\u0634\u0627\u0637", "\u0627\u0644\u0646\u0648\u0639", "\u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629", "\u0627\u0644\u062D\u0627\u0644\u0629", "\u0627\u0644\u062F\u0631\u062C\u0629", "\u0627\u0644\u062F\u0631\u062C\u0629 \u0627\u0644\u0642\u0635\u0648\u0649", "\u062A\u0627\u0631\u064A\u062E \u0627\u0644\u062A\u0635\u062D\u064A\u062D", "\u0648\u0642\u062A \u0627\u0644\u0628\u062F\u0627\u064A\u0629", "\u0648\u0642\u062A \u0627\u0644\u062A\u0633\u0644\u064A\u0645", "\u0648\u0642\u062A \u0627\u0644\u0646\u0647\u0627\u064A\u0629"];
+        const lines = [
+          headings,
+          ...(rows.results || []).map((row) => [
+            row.student_name,
+            row.activity_name,
+            row.kind,
+            row.attempt_number,
+            row.status,
+            row.score,
+            row.max_score,
+            row.graded_at,
+            row.started_at,
+            row.submitted_at,
+            row.ended_at
+          ])
+        ].map((line) => line.map(csvCell).join(","));
+        return new Response(`\uFEFF${lines.join("\r\n")}`, {
+          headers: {
+            ...cors,
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": 'attachment; filename="itqan-results.csv"',
+            "Cache-Control": "no-store"
+          }
+        });
+      }
+      if (url.pathname === "/api/grades" && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session) return json({ error: "Authentication required" }, 401, cors);
+        const { page, limit, offset } = parsePagination(url);
+        const studentId = session.role === "teacher" ? String(url.searchParams.get("studentId") || "") : session.user_id;
+        if (session.role === "teacher") {
+          if (studentId) {
+            const owned = await env.DB.prepare("SELECT id FROM students WHERE id = ? AND teacher_id = ?").bind(studentId, session.user_id).first();
+            if (!owned) return json({ error: "Student not found" }, 404, cors);
+          }
+        }
+        const rows = studentId && session.role === "teacher" ? await env.DB.prepare(`
+              SELECT a.id AS activity_id, a.name AS activity_name, a.kind, a.total_points,
+                     s.id AS submission_id, s.status, g.score, g.max_score, g.graded_at
+              FROM submissions s
+              JOIN activities a ON a.id = s.activity_id
+              LEFT JOIN grades g ON g.submission_id = s.id
+              WHERE s.student_id = ? AND a.teacher_id = ? AND s.status != 'draft'
+              ORDER BY g.graded_at DESC, s.submitted_at DESC LIMIT ? OFFSET ?
+            `).bind(studentId, session.user_id, limit, offset).all() : studentId ? await env.DB.prepare(`
+          SELECT a.id AS activity_id, a.name AS activity_name, a.kind, a.total_points,
+                 s.id AS submission_id, s.status,
+                 CASE WHEN a.show_grades = 1 THEN g.score ELSE NULL END AS score,
+                 CASE WHEN a.show_grades = 1 THEN g.max_score ELSE NULL END AS max_score,
+                 CASE WHEN a.show_grades = 1 THEN g.graded_at ELSE NULL END AS graded_at
+          FROM submissions s
+          JOIN activities a ON a.id = s.activity_id
+          LEFT JOIN grades g ON g.submission_id = s.id
+          WHERE s.student_id = ? AND s.status != 'draft' AND a.show_grades = 1
+          ORDER BY g.graded_at DESC, s.submitted_at DESC LIMIT ? OFFSET ?
+        `).bind(studentId, limit, offset).all() : await env.DB.prepare(`
+              SELECT a.id AS activity_id, a.name AS activity_name, a.kind, a.total_points,
+                     s.id AS submission_id, st.id AS student_id, st.name AS student_name,
+                     s.status, g.score, g.max_score, g.graded_at
+              FROM submissions s
+              JOIN activities a ON a.id = s.activity_id
+              JOIN students st ON st.id = s.student_id
+              LEFT JOIN grades g ON g.submission_id = s.id
+              WHERE a.teacher_id = ?
+              ORDER BY g.graded_at DESC, s.submitted_at DESC LIMIT ? OFFSET ?
+            `).bind(session.user_id, limit, offset).all();
+        const count = session.role === "teacher" && studentId ? await env.DB.prepare("SELECT COUNT(*) AS count FROM submissions s JOIN activities a ON a.id=s.activity_id WHERE s.student_id=? AND a.teacher_id=? AND s.status!='draft'").bind(studentId, session.user_id).first() : session.role === "student" ? await env.DB.prepare("SELECT COUNT(*) AS count FROM submissions s JOIN activities a ON a.id=s.activity_id WHERE s.student_id=? AND s.status!='draft' AND a.show_grades=1").bind(studentId).first() : await env.DB.prepare("SELECT COUNT(*) AS count FROM submissions s JOIN activities a ON a.id=s.activity_id WHERE a.teacher_id=?").bind(session.user_id).first();
+        return json({ grades: rows.results || [], pagination: paginationMeta(count?.count, page, limit) }, 200, cors);
+      }
+      if (url.pathname === "/api/feedback" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const submissionId = String(body.submissionId || "");
+        const content = String(body.content || "").trim();
+        if (!submissionId || !content) return json({ error: "submissionId and content are required" }, 400, cors);
+        if (content.length > 1e4) return json({ error: "Feedback is too long" }, 413, cors);
+        const submission = await env.DB.prepare(`
+          SELECT s.id, s.student_id FROM submissions s
+          JOIN activities a ON a.id = s.activity_id
+          WHERE s.id = ? AND a.teacher_id = ? AND s.status != 'draft'
+        `).bind(submissionId, session.user_id).first();
+        if (!submission) return json({ error: "Submission not found" }, 404, cors);
+        await env.DB.prepare(
+          "INSERT INTO feedback (id, submission_id, teacher_id, content, private) VALUES (?, ?, ?, ?, ?)"
+        ).bind(randomId("feedback-"), submissionId, session.user_id, content, body.private === false ? 0 : 1).run();
+        await env.DB.prepare(
+          "INSERT INTO notifications (id, recipient_role, recipient_id, text) VALUES (?, 'student', ?, ?)"
+        ).bind(randomId("notice-"), submission.student_id, "\u062A\u0645\u062A \u0625\u0636\u0627\u0641\u0629 \u062A\u063A\u0630\u064A\u0629 \u0631\u0627\u062C\u0639\u0629 \u062C\u062F\u064A\u062F\u0629 \u0644\u062A\u0633\u0644\u064A\u0645\u0643").run();
+        return json({ ok: true }, 201, cors);
+      }
+      if (url.pathname === "/api/feedback" && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session) return json({ error: "Authentication required" }, 401, cors);
+        const { page, limit, offset } = parsePagination(url);
+        const submissionId = String(url.searchParams.get("submissionId") || "");
+        if (!submissionId && session.role === "student") {
+          const count2 = await env.DB.prepare(`
+            SELECT COUNT(*) AS count FROM feedback f
+            JOIN submissions s ON s.id = f.submission_id
+            WHERE s.student_id = ? AND f.private = 0
+          `).bind(session.user_id).first();
+          const rows2 = await env.DB.prepare(`
+            SELECT f.id, f.submission_id, f.content, f.created_at, a.name AS activity_name
+            FROM feedback f
+            JOIN submissions s ON s.id = f.submission_id
+            JOIN activities a ON a.id = s.activity_id
+            WHERE s.student_id = ? AND f.private = 0
+            ORDER BY f.created_at DESC LIMIT ? OFFSET ?
+          `).bind(session.user_id, limit, offset).all();
+          return json({ feedback: rows2.results || [], pagination: paginationMeta(count2?.count, page, limit) }, 200, cors);
+        }
+        if (!submissionId) return json({ error: "submissionId is required" }, 400, cors);
+        let submission;
+        if (session.role === "teacher") {
+          submission = await env.DB.prepare(`
+            SELECT s.id FROM submissions s
+            JOIN activities a ON a.id = s.activity_id
+            WHERE s.id = ? AND a.teacher_id = ? AND s.status != 'draft'
+          `).bind(submissionId, session.user_id).first();
+        } else {
+          submission = await env.DB.prepare(
+            "SELECT id FROM submissions WHERE id = ? AND student_id = ?"
+          ).bind(submissionId, session.user_id).first();
+        }
+        if (!submission) return json({ error: "Submission not found" }, 404, cors);
+        const rows = await env.DB.prepare(`
+          SELECT id, content, private, created_at FROM feedback
+          WHERE submission_id = ? AND (? = 'teacher' OR private = 0)
+          ORDER BY created_at DESC LIMIT ? OFFSET ?
+        `).bind(submissionId, session.role, limit, offset).all();
+        const count = await env.DB.prepare(
+          "SELECT COUNT(*) AS count FROM feedback WHERE submission_id = ? AND (? = 'teacher' OR private = 0)"
+        ).bind(submissionId, session.role).first();
+        return json({ feedback: rows.results || [], pagination: paginationMeta(count?.count, page, limit) }, 200, cors);
+      }
+      if (url.pathname === "/api/notifications" && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session) return json({ error: "Authentication required" }, 401, cors);
+        const { page, limit, offset } = parsePagination(url, 50);
+        const count = await env.DB.prepare(
+          "SELECT COUNT(*) AS count FROM notifications WHERE recipient_role = ? AND recipient_id = ?"
+        ).bind(session.role, session.user_id).first();
+        const rows = await env.DB.prepare(`
+          SELECT id,
+                 CASE
+                   WHEN recipient_role = 'student' AND text LIKE '\u062A\u0645 \u0627\u0639\u062A\u0645\u0627\u062F \u062F\u0631\u062C\u0629 \u062A\u0633\u0644\u064A\u0645\u0643:%'
+                     THEN '\u062A\u0645 \u0627\u0639\u062A\u0645\u0627\u062F \u062F\u0631\u062C\u0629 \u0644\u062A\u0633\u0644\u064A\u0645\u0643.'
+                   WHEN recipient_role = 'student' AND text LIKE '\u062A\u0645 \u062A\u0635\u062D\u064A\u062D \u0627\u0644\u0627\u062E\u062A\u0628\u0627\u0631 \u062A\u0644\u0642\u0627\u0626\u064A\u064B\u0627:%'
+                     THEN '\u062A\u0645 \u062A\u0635\u062D\u064A\u062D \u0627\u0644\u0627\u062E\u062A\u0628\u0627\u0631 \u062A\u0644\u0642\u0627\u0626\u064A\u064B\u0627.'
+                   ELSE text
+                 END AS text,
+                 read, created_at
+          FROM notifications
+          WHERE recipient_role = ? AND recipient_id = ?
+          ORDER BY created_at DESC LIMIT ? OFFSET ?
+        `).bind(session.role, session.user_id, limit, offset).all();
+        return json({ notifications: rows.results || [], pagination: paginationMeta(count?.count, page, limit) }, 200, cors);
+      }
+      if (url.pathname === "/api/notifications/read" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session) return json({ error: "Authentication required" }, 401, cors);
+        await env.DB.prepare(
+          "UPDATE notifications SET read = 1 WHERE recipient_role = ? AND recipient_id = ?"
+        ).bind(session.role, session.user_id).run();
+        return json({ ok: true }, 200, cors);
+      }
+      return json({ error: "Not found" }, 404, cors);
+    } catch (error) {
+      if (error.message === "PAYLOAD_TOO_LARGE") {
+        return json({ error: "Migration payload exceeds 12 MB" }, 413, cors);
+      }
+      if (error instanceof SyntaxError || error.message === "INVALID_JSON") {
+        return json({ error: "Invalid JSON" }, 400, cors);
+      }
+      console.error(error);
+      return json({ error: "Internal server error" }, 500, cors);
+    }
+  }
+};
+
+// node_modules/wrangler/templates/middleware/middleware-ensure-req-body-drained.ts
+var drainBody = /* @__PURE__ */ __name(async (request, env, _ctx, middlewareCtx) => {
+  try {
+    return await middlewareCtx.next(request, env);
+  } finally {
+    try {
+      if (request.body !== null && !request.bodyUsed) {
+        const reader = request.body.getReader();
+        while (!(await reader.read()).done) {
+        }
+      }
+    } catch (e) {
+      console.error("Failed to drain the unused request body.", e);
+    }
+  }
+}, "drainBody");
+var middleware_ensure_req_body_drained_default = drainBody;
+
+// node_modules/wrangler/templates/middleware/middleware-miniflare3-json-error.ts
+function reduceError(e) {
+  return {
+    name: e?.name,
+    message: e?.message ?? String(e),
+    stack: e?.stack,
+    cause: e?.cause === void 0 ? void 0 : reduceError(e.cause)
+  };
+}
+__name(reduceError, "reduceError");
+var jsonError = /* @__PURE__ */ __name(async (request, env, _ctx, middlewareCtx) => {
+  try {
+    return await middlewareCtx.next(request, env);
+  } catch (e) {
+    const error = reduceError(e);
+    const body = JSON.stringify(error);
+    const headers = {
+      "Content-Type": "application/json",
+      "MF-Experimental-Error-Stack": "true"
+    };
+    const encoded = encodeURIComponent(body);
+    if (encoded.length <= 8192) {
+      headers["MF-Experimental-Error-Stack-Payload"] = encoded;
+    }
+    return new Response(body, { status: 500, headers });
+  }
+}, "jsonError");
+var middleware_miniflare3_json_error_default = jsonError;
+
+// .wrangler/tmp/bundle-ebeHjk/middleware-insertion-facade.js
+var __INTERNAL_WRANGLER_MIDDLEWARE__ = [
+  middleware_ensure_req_body_drained_default,
+  middleware_miniflare3_json_error_default
+];
+var middleware_insertion_facade_default = worker_default;
+
+// node_modules/wrangler/templates/middleware/common.ts
+var __facade_middleware__ = [];
+function __facade_register__(...args) {
+  __facade_middleware__.push(...args.flat());
+}
+__name(__facade_register__, "__facade_register__");
+function __facade_invokeChain__(request, env, ctx, dispatch, middlewareChain) {
+  const [head, ...tail] = middlewareChain;
+  const middlewareCtx = {
+    dispatch,
+    next(newRequest, newEnv) {
+      return __facade_invokeChain__(newRequest, newEnv, ctx, dispatch, tail);
+    }
+  };
+  return head(request, env, ctx, middlewareCtx);
+}
+__name(__facade_invokeChain__, "__facade_invokeChain__");
+function __facade_invoke__(request, env, ctx, dispatch, finalMiddleware) {
+  return __facade_invokeChain__(request, env, ctx, dispatch, [
+    ...__facade_middleware__,
+    finalMiddleware
+  ]);
+}
+__name(__facade_invoke__, "__facade_invoke__");
+
+// .wrangler/tmp/bundle-ebeHjk/middleware-loader.entry.ts
+var __Facade_ScheduledController__ = class ___Facade_ScheduledController__ {
+  constructor(scheduledTime, cron, noRetry) {
+    this.scheduledTime = scheduledTime;
+    this.cron = cron;
+    this.#noRetry = noRetry;
+  }
+  scheduledTime;
+  cron;
+  static {
+    __name(this, "__Facade_ScheduledController__");
+  }
+  #noRetry;
+  noRetry() {
+    if (!(this instanceof ___Facade_ScheduledController__)) {
+      throw new TypeError("Illegal invocation");
+    }
+    this.#noRetry();
+  }
+};
+function wrapExportedHandler(worker) {
+  if (__INTERNAL_WRANGLER_MIDDLEWARE__ === void 0 || __INTERNAL_WRANGLER_MIDDLEWARE__.length === 0) {
+    return worker;
+  }
+  for (const middleware of __INTERNAL_WRANGLER_MIDDLEWARE__) {
+    __facade_register__(middleware);
+  }
+  const fetchDispatcher = /* @__PURE__ */ __name(function(request, env, ctx) {
+    if (worker.fetch === void 0) {
+      throw new Error("Handler does not export a fetch() function.");
+    }
+    return worker.fetch(request, env, ctx);
+  }, "fetchDispatcher");
+  return {
+    ...worker,
+    fetch(request, env, ctx) {
+      const dispatcher = /* @__PURE__ */ __name(function(type, init) {
+        if (type === "scheduled" && worker.scheduled !== void 0) {
+          const controller = new __Facade_ScheduledController__(
+            Date.now(),
+            init.cron ?? "",
+            () => {
+            }
+          );
+          return worker.scheduled(controller, env, ctx);
+        }
+      }, "dispatcher");
+      return __facade_invoke__(request, env, ctx, dispatcher, fetchDispatcher);
+    }
+  };
+}
+__name(wrapExportedHandler, "wrapExportedHandler");
+function wrapWorkerEntrypoint(klass) {
+  if (__INTERNAL_WRANGLER_MIDDLEWARE__ === void 0 || __INTERNAL_WRANGLER_MIDDLEWARE__.length === 0) {
+    return klass;
+  }
+  for (const middleware of __INTERNAL_WRANGLER_MIDDLEWARE__) {
+    __facade_register__(middleware);
+  }
+  return class extends klass {
+    #fetchDispatcher = /* @__PURE__ */ __name((request, env, ctx) => {
+      this.env = env;
+      this.ctx = ctx;
+      if (super.fetch === void 0) {
+        throw new Error("Entrypoint class does not define a fetch() function.");
+      }
+      return super.fetch(request);
+    }, "#fetchDispatcher");
+    #dispatcher = /* @__PURE__ */ __name((type, init) => {
+      if (type === "scheduled" && super.scheduled !== void 0) {
+        const controller = new __Facade_ScheduledController__(
+          Date.now(),
+          init.cron ?? "",
+          () => {
+          }
+        );
+        return super.scheduled(controller);
+      }
+    }, "#dispatcher");
+    fetch(request) {
+      return __facade_invoke__(
+        request,
+        this.env,
+        this.ctx,
+        this.#dispatcher,
+        this.#fetchDispatcher
+      );
+    }
+  };
+}
+__name(wrapWorkerEntrypoint, "wrapWorkerEntrypoint");
+var WRAPPED_ENTRY;
+if (typeof middleware_insertion_facade_default === "object") {
+  WRAPPED_ENTRY = wrapExportedHandler(middleware_insertion_facade_default);
+} else if (typeof middleware_insertion_facade_default === "function") {
+  WRAPPED_ENTRY = wrapWorkerEntrypoint(middleware_insertion_facade_default);
+}
+var middleware_loader_entry_default = WRAPPED_ENTRY;
+export {
+  __INTERNAL_WRANGLER_MIDDLEWARE__,
+  middleware_loader_entry_default as default
+};
+//# sourceMappingURL=worker.js.map
