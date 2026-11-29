@@ -102,11 +102,14 @@ function youtubeIframeMarkup(videoId, title) {
 
 function renderLessonYoutubePage(page, zoom) {
   const videoId = /^[A-Za-z0-9_-]{11}$/.test(page.videoId || "") ? page.videoId : "";
-  return `<article class="lesson-paper content-page lesson-youtube-page" style="zoom:${zoom / 100}">
-    <h1 class="reader-page-heading">${escapeHTML(page.title || "فيديو YouTube")}</h1>
+  const layout = normalizeLessonPageLayout(page.layout);
+  return `<article class="lesson-paper content-page lesson-youtube-page" data-orientation="${layout.orientation}" style="zoom:${zoom / 100};--page-background:${layout.backgroundColor};--page-border:${layout.borderColor}">
+    ${page.description ? `<p class="lesson-page-description">${escapeHTML(page.description)}</p>` : ""}
+    ${page.title ? `<h1 class="reader-page-heading">${escapeHTML(page.title)}</h1>` : ""}
     ${videoId
       ? `<div class="lesson-youtube-frame">${youtubeIframeMarkup(videoId, page.title)}</div><a class="lesson-youtube-link" href="https://www.youtube.com/watch?v=${videoId}" target="_blank" rel="noopener noreferrer">فتح الفيديو على YouTube</a>`
       : `<div class="lesson-youtube-empty">${page.youtubeUrl ? "رابط YouTube غير صالح. عد إلى تحرير الصفحة وأدخل رابطًا صحيحًا." : "أدخل رابط فيديو YouTube في محرر الصفحة لعرضه هنا."}</div>`}
+    ${page.layout?.footer ? `<footer class="lesson-page-custom-footer">${escapeHTML(page.layout.footer)}</footer>` : ""}
   </article>`;
 }
 
@@ -119,15 +122,20 @@ function renderLessonPageContent(lesson, page, pageIndex, zoom = 100, printable 
     : sanitizeLessonEditorHtml(page.html || "");
   const content = hasContent
     ? `<div class="reader-rich-content" style="padding:${layout.margin}mm;font-family:${escapeHTML(lessonFontCss(layout.fontFamily))};font-size:${layout.fontSize}px;line-height:${layout.lineHeight}">
-        ${page.richContent && page.title ? `<h1 class="reader-page-heading">${escapeHTML(page.title)}</h1>` : ""}
         <div class="reader-rich-body reader-selectable-content" data-reader-page-index="${pageIndex}" data-reader-page-id="${escapeHTML(page.id)}" style="--reader-paragraph-spacing:${layout.paragraphSpacing}px">${body}</div>
       </div>`
-    : `${page.title ? `<h1 class="reader-page-heading">${escapeHTML(page.title)}</h1>` : ""}<div class="lesson-page-empty">لا يوجد محتوى في هذه الصفحة.</div>`;
+    : `<div class="lesson-page-empty">لا يوجد محتوى في هذه الصفحة.</div>`;
   const speechControl = page.textToSpeechEnabled && !printable
     ? `<div class="reader-page-speech-control"><button type="button" class="button small secondary" data-action="speak-lesson-page" data-page-id="${escapeHTML(page.id)}">نطق نص الصفحة</button></div>`
     : "";
-  return `<article class="lesson-paper content-page" style="zoom:${zoom / 100}">
-    ${speechControl}${content}${renderLessonPageMedia(page)}${renderLessonPageFlashcards(page)}${renderLessonPageMatching(page)}${renderLessonPageMultipleChoiceQuestions(lesson, page)}${renderLessonPageWritingQuestions(page)}
+  const audio = page.audio && isLessonAudioDataUrl(page.audio)
+    ? `<audio class="lesson-page-audio" controls preload="none" src="${escapeHTML(page.audio)}">المتصفح لا يدعم تشغيل الصوت.</audio>`
+    : "";
+  const title = page.title ? `<h1 class="reader-page-heading">${escapeHTML(page.title)}</h1>` : "";
+  return `<article class="lesson-paper content-page" data-orientation="${layout.orientation}" style="zoom:${zoom / 100};--page-background:${layout.backgroundColor};--page-border:${layout.borderColor}">
+    ${page.description ? `<p class="lesson-page-description">${escapeHTML(page.description)}</p>` : ""}
+    ${speechControl}${title}${content}${renderLessonPageMedia(page)}${audio}${renderLessonPageFlashcards(page)}${renderLessonPageMatching(page)}${renderLessonPageMultipleChoiceQuestions(lesson, page)}${renderLessonPageWritingQuestions(page)}
+    ${page.layout?.footer ? `<footer class="lesson-page-custom-footer">${escapeHTML(page.layout.footer)}</footer>` : ""}
   </article>`;
 }
 
@@ -239,7 +247,10 @@ function readerPageTitle(pageIndex, pageTitles) {
 }
 
 function renderReaderAnnotations(lesson) {
-  const pages = getLessonPages(lesson);
+  const pages = getLessonPages(lesson).filter((page) =>
+    state.role === "teacher"
+    || (!page.hidden && (!page.availableAt || Date.parse(page.availableAt) <= Date.now()))
+  );
   const displayedPages = getReaderDisplayedPageIndices(readerPageIndex, pages.length + 1)
     .filter((index) => index > 0)
     .map((index) => ({ index, page: pages[index - 1] }))
@@ -300,7 +311,10 @@ function renderLessonPage(lesson) {
   if (readerMode === "book-builder" && state.role === "teacher") return renderBookBuilder(lesson);
   if (readerMode === "book-preview" && state.role === "teacher") return renderBookPrintPreview(lesson);
   if (readerMode === "edit" && state.role === "teacher") return renderLessonEditor(lesson);
-  const pages = getLessonPages(lesson);
+  const pages = getLessonPages(lesson).filter((page) =>
+    state.role === "teacher"
+    || (!page.hidden && (!page.availableAt || Date.parse(page.availableAt) <= Date.now()))
+  );
   const totalPages = pages.length + 1;
   const isFullscreen = Boolean(document.fullscreenElement);
   const isTeacher = state.role === "teacher";
@@ -520,20 +534,75 @@ function renderEditorMedia(page, pageIndex) {
 }
 
 function renderYoutubePagePreview(page) {
-    if (!page.videoId) {
-      return `<div class="editor-youtube-preview-placeholder">${page.youtubeUrl ? "الرابط غير صالح. استخدم رابط YouTube كاملًا." : "أدخل رابط الفيديو لعرض معاينة هنا."}</div>`;
-    }
-    return `<div class="lesson-youtube-frame editor-youtube-preview">${youtubeIframeMarkup(page.videoId, page.title)}</div>`;
+  if (!page.videoId) {
+    return `<div class="editor-youtube-preview-placeholder">${page.youtubeUrl ? "الرابط غير صالح. استخدم رابط YouTube كاملًا." : "أدخل رابط الفيديو لعرض معاينة هنا."}</div>`;
+  }
+  return `<div class="lesson-youtube-frame editor-youtube-preview">${youtubeIframeMarkup(page.videoId, page.title)}</div>`;
 }
 
-function renderYoutubePageEditor(page, pageIndex) {
-    return `<div class="lesson-page-editor editor-youtube-page">
-      <label class="field"><span>عنوان الصفحة</span><input type="text" maxlength="100" data-editor-page-title data-page-index="${pageIndex}" data-page-id="${escapeHTML(page.id)}" value="${escapeHTML(page.title)}"></label>
-      <label class="field"><span>رابط فيديو YouTube</span><input type="url" maxlength="2048" data-editor-youtube-url data-page-id="${escapeHTML(page.id)}" value="${escapeHTML(page.youtubeUrl)}" placeholder="https://youtu.be/..."></label>
-      <p class="help-text">الصق رابط YouTube عاديًا أو رابط مشاركة أو تضمين. يمكنك إضافة أي عدد من صفحات الفيديو وحذفها من قائمة الصفحات.</p>
-      <div class="editor-youtube-preview-wrap" aria-live="polite">${renderYoutubePagePreview(page)}</div>
-      <div class="editor-page-footer"><span class="editor-save-state" aria-live="polite">يُحفظ التعديل تلقائيًا على هذا الجهاز.</span><button class="button" data-action="preview-editor-page">معاينة الصفحة</button></div>
+function renderEditorPageSettings(page) {
+  const layout = normalizeLessonPageLayout(page.layout);
+  return `<label class="field"><span>عنوان الصفحة (اختياري)</span><input type="text" maxlength="100" data-editor-page-title data-page-id="${escapeHTML(page.id)}" value="${escapeHTML(page.title)}"></label>
+    <div class="editor-layout-settings">
+      <label><span>نوع الصفحة</span><select data-editor-page-type>${LESSON_PAGE_TYPES.map(([value, label]) => `<option value="${value}" ${page.pageType === value ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+      <label><span>مقاس الصفحة</span><input value="A4 · 210 × 297 مم" readonly aria-label="مقاس الصفحة A4"></label>
+      <label><span>الاتجاه</span><select data-editor-layout="orientation"><option value="portrait" ${layout.orientation === "portrait" ? "selected" : ""}>عمودي</option><option value="landscape" ${layout.orientation === "landscape" ? "selected" : ""}>أفقي</option></select></label>
+      <label><span>لون الخلفية</span><input type="color" value="${layout.backgroundColor}" data-editor-layout="backgroundColor"></label>
+      <label><span>لون الإطار</span><input type="color" value="${layout.borderColor}" data-editor-layout="borderColor"></label>
+      <label><span>هامش أسفل الصفحة (اختياري)</span><input type="text" maxlength="300" data-editor-page-footer value="${escapeHTML(layout.footer)}"></label>
+    </div>
+    <label class="field"><span>وصف الصفحة (اختياري)</span><textarea rows="2" maxlength="500" data-editor-page-description>${escapeHTML(page.description || "")}</textarea></label>
+    <div class="editor-layout-settings">
+      <label><span>تاريخ الإتاحة</span><input type="datetime-local" data-editor-page-available value="${cloudDateInput(page.availableAt)}"></label>
+      <label class="editor-page-speech-setting"><input type="checkbox" data-editor-page-hidden ${page.hidden ? "checked" : ""}><span>إخفاء عن الطالب</span></label>
+      <label class="editor-page-speech-setting"><input type="checkbox" data-editor-page-locked ${page.locked ? "checked" : ""}><span>قفل الصفحة بعد النشر</span></label>
     </div>`;
+}
+
+function renderEditorPageNavigation(pageIndex, pageCount) {
+  return `<div class="editor-page-footer"><span class="editor-save-state" aria-live="polite">يُحفظ التعديل تلقائيًا على هذا الجهاز.</span>
+    <button class="button small secondary" data-action="navigate-editor-page" data-direction="-1" ${pageIndex === 0 ? "disabled" : ""}>الصفحة السابقة</button>
+    <button class="button small secondary" data-action="navigate-editor-page" data-direction="1" ${pageIndex >= pageCount - 1 ? "disabled" : ""}>الصفحة التالية</button>
+    <label class="editor-page-jump"><span>رقم الصفحة</span><input type="number" min="1" max="${pageCount}" data-go-editor-page value="${pageIndex + 1}" aria-label="رقم الصفحة"></label>
+    <button class="button small" data-action="go-editor-page">انتقال</button>
+    <button class="button" data-action="preview-editor-page">معاينة الصفحة</button></div>`;
+}
+
+function renderYoutubePageEditor(page, pageIndex, pageCount) {
+  return `<div class="lesson-page-editor editor-youtube-page">
+    ${renderEditorPageSettings(page)}
+    <label class="field"><span>رابط فيديو YouTube</span><input type="url" maxlength="2048" data-editor-youtube-url data-page-id="${escapeHTML(page.id)}" value="${escapeHTML(page.youtubeUrl)}" placeholder="https://youtu.be/..."></label>
+    <p class="help-text">الصق رابط YouTube عاديًا أو رابط مشاركة أو تضمين.</p>
+    <div class="editor-youtube-preview-wrap" aria-live="polite">${renderYoutubePagePreview(page)}</div>
+    ${renderEditorPageNavigation(pageIndex, pageCount)}
+  </div>`;
+}
+
+const LESSON_PAGE_TYPES = [
+  ["text", "محتوى نصي"],
+  ["youtube", "محتوى فيديو YouTube"],
+  ["image", "محتوى صورة"],
+  ["html", "محتوى HTML"],
+  ["multiple-choice", "أسئلة اختيار من متعدد"],
+  ["true-false", "أسئلة صح وخطأ"],
+  ["written", "أسئلة كتابية"],
+  ["matching", "أسئلة مزاوجة"],
+  ["flashcards", "بطاقات تفاعلية"],
+  ["audio", "محتوى صوتي"],
+];
+let lessonEditorSection = "content";
+
+function renderLessonSummaryEditor(lesson) {
+  lesson.summary = lesson.summary && typeof lesson.summary === "object" ? lesson.summary : { concepts: "", definitions: "", rules: "", notes: "" };
+  return `<section class="lesson-summary-editor">
+    <h2>ملخص الدرس المنظم</h2>
+    <div class="editor-layout-settings">
+      <label class="field full"><span>المفاهيم</span><textarea rows="5" data-summary-field="concepts">${escapeHTML(lesson.summary.concepts || "")}</textarea></label>
+      <label class="field full"><span>التعريفات</span><textarea rows="5" data-summary-field="definitions">${escapeHTML(lesson.summary.definitions || "")}</textarea></label>
+      <label class="field full"><span>القواعد</span><textarea rows="5" data-summary-field="rules">${escapeHTML(lesson.summary.rules || "")}</textarea></label>
+      <label class="field full"><span>ملاحظات مهمة</span><textarea rows="5" data-summary-field="notes">${escapeHTML(lesson.summary.notes || "")}</textarea></label>
+    </div>
+  </section>`;
 }
 
 function renderLessonEditor(lesson) {
@@ -542,21 +611,26 @@ function renderLessonEditor(lesson) {
   const page = pages[pageIndex];
   const layout = page ? normalizeLessonPageLayout(page.layout) : null;
   const pageItems = pages.map((item, index) => `
-    <div class="editor-page-row">
+    <div class="editor-page-row" draggable="true" data-editor-page-drag="${index}">
       <button class="editor-page-select ${index === pageIndex ? "active" : ""}" data-action="select-editor-page" data-page-index="${index}">
-        <span>${escapeHTML(item.title || `صفحة ${index + 1}`)}</span><small>${item.pageType === "youtube" ? "فيديو YouTube · " : ""}صفحة ${index + 2}</small>
+        <span>${escapeHTML(item.title || `صفحة ${index + 1}`)}</span><small>${escapeHTML(LESSON_PAGE_TYPES.find(([type]) => type === item.pageType)?.[1] || "محتوى نصي")} · صفحة ${index + 2}</small>
       </button>
       <div class="editor-page-order">
         <button class="icon-button" data-action="move-editor-page" data-page-index="${index}" data-direction="-1" aria-label="نقل الصفحة للأعلى" ${index === 0 ? "disabled" : ""}>↑</button>
         <button class="icon-button" data-action="move-editor-page" data-page-index="${index}" data-direction="1" aria-label="نقل الصفحة للأسفل" ${index === pages.length - 1 ? "disabled" : ""}>↓</button>
+        <button class="icon-button" data-action="copy-editor-page" data-page-index="${index}" aria-label="نسخ الصفحة">⧉</button>
         <button class="icon-button editor-delete-page" data-action="delete-editor-page" data-page-index="${index}" aria-label="حذف الصفحة">×</button>
       </div>
     </div>`).join("");
   const editor = page
     ? page.pageType === "youtube"
-      ? renderYoutubePageEditor(page, pageIndex)
+      ? renderYoutubePageEditor(page, pageIndex, pages.length)
       : `<div class="lesson-page-editor">
-        <label class="field"><span>عنوان الصفحة</span><input type="text" maxlength="100" data-editor-page-title data-page-index="${pageIndex}" data-page-id="${escapeHTML(page.id)}" value="${escapeHTML(page.title)}"></label>
+        ${renderEditorPageSettings(page)}
+        ${page.pageType === "image" ? `<div class="editor-page-type-tools"><strong>محتوى صورة</strong><p class="help-text">أضف صورة أو أكثر ثم أدرجها داخل مساحة الصفحة.</p></div>` : ""}
+        ${page.pageType === "html" ? `<label class="field"><span>محتوى HTML</span><small>اكتب المحتوى في مساحة التحرير أدناه. يدعم المحرر تنسيق النص والجداول والصور.</small></label>` : ""}
+        ${["multiple-choice", "true-false", "written", "matching", "flashcards"].includes(page.pageType) ? `<div class="editor-page-type-tools"><strong>${LESSON_PAGE_TYPES.find(([type]) => type === page.pageType)?.[1]}</strong><span>تُحفظ عناصر الصفحة وتُعرض كتفاعل للطالب.</span></div>` : ""}
+        ${page.pageType === "audio" ? `<div class="editor-page-type-tools"><strong>محتوى صوتي</strong><label class="button small secondary">اختيار ملف صوتي<input type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/ogg,audio/webm,audio/aac,audio/mp4,audio/m4a,audio/x-m4a,audio/flac" data-editor-audio hidden></label>${page.audio ? `<button class="button small danger" data-action="remove-editor-audio">إزالة الصوت</button><audio controls preload="none" src="${escapeHTML(page.audio)}"></audio>` : `<span class="help-text">ارفع ملفًا صوتيًا بصيغة MP3، WAV، OGG أو AAC (حتى 1.5 ميغابايت).</span>`}</div>` : ""}
         <section class="editor-format-section" aria-label="تنسيق المحتوى">
           <div class="editor-format-heading"><h3>تنسيق المحتوى</h3><span>حدد نصًا أو صورة أو خلية لتطبيق الأدوات</span></div>
           <div class="editor-toolbar">
@@ -609,29 +683,42 @@ function renderLessonEditor(lesson) {
           <button class="button small secondary" data-action="insert-editor-pinterest">إضافة من Pinterest</button>
         </div>
         <div class="field editor-text-field"><span>محتوى الصفحة</span></div>
-        <section class="lesson-editor-paper" aria-label="محتوى ورقة الدرس">
+        <section class="lesson-editor-paper" data-orientation="${layout.orientation}" style="--page-background:${layout.backgroundColor};--page-border:${layout.borderColor}" aria-label="محتوى ورقة الدرس — مقاس A4">
           <div class="lesson-editor-content" contenteditable="true" role="textbox" aria-multiline="true" data-page-index="${pageIndex}" data-page-id="${escapeHTML(page.id)}" data-placeholder="اكتب محتوى الصفحة..." style="padding:${layout.margin}mm;font-family:${escapeHTML(lessonFontCss(layout.fontFamily))};font-size:${layout.fontSize}px;line-height:${layout.lineHeight};--reader-paragraph-spacing:${layout.paragraphSpacing}px">${getEditorHtml(page)}</div>
-          ${renderEditorFlashcards(page, pageIndex)}
-          ${renderEditorMatchingQuestions(page, pageIndex)}
-          ${renderEditorMultipleChoiceQuestions(page)}
-          ${renderEditorWritingQuestions(page, pageIndex)}
+          ${page.pageType === "flashcards" ? renderEditorFlashcards(page, pageIndex) : ""}
+          ${page.pageType === "matching" ? renderEditorMatchingQuestions(page, pageIndex) : ""}
+          ${["multiple-choice", "true-false"].includes(page.pageType) ? renderEditorMultipleChoiceQuestions(page, page.pageType === "true-false") : ""}
+          ${page.pageType === "written" ? renderEditorWritingQuestions(page, pageIndex) : ""}
         </section>
-        <section class="editor-page-media"><h3>الوسائط المضافة</h3>${renderEditorMedia(page, pageIndex)}</section>
-        <div class="editor-page-footer"><span class="editor-save-state" aria-live="polite">يُحفظ التعديل تلقائيًا على هذا الجهاز.</span><button class="button" data-action="preview-editor-page">معاينة الصفحة</button></div>
+        ${page.pageType === "html" ? `<label class="field"><span>مصدر HTML (اختياري)</span><textarea rows="8" data-editor-html-source>${escapeHTML(page.html || "")}</textarea><small>يُعقّم HTML تلقائيًا قبل عرضه للطلاب.</small></label>` : ""}
+        ${page.pageType === "image" ? `<section class="editor-page-media"><h3>الوسائط المضافة</h3>${renderEditorMedia(page, pageIndex)}</section>` : ""}
+        ${renderEditorPageNavigation(pageIndex, pages.length)}
       </div>`
     : `<div class="editor-empty-page"><strong>لا توجد صفحات محتوى</strong><span>أضف صفحة جديدة لبدء تحرير الدرس.</span><button class="button" data-action="add-editor-page">＋ إنشاء صفحة</button></div>`;
+
+  const sectionContent = lessonEditorSection === "summary"
+    ? renderLessonSummaryEditor(lesson)
+    : lessonEditorSection === "book"
+      ? `<section class="lesson-summary-editor"><h2>كتاب الدرس</h2><p class="help-text">يمكن إدارة مرجع الدرس وفصوله وصفحه من “بناء الدرس”.</p><button class="button" data-action="open-book-builder">فتح محرر كتاب الدرس</button></section>`
+      : editor;
 
   return `<section class="lesson-screen lesson-editor-screen">
     <header class="reader-header">
       <div class="reader-header-start"><button class="button secondary" data-action="close-lesson-editor">العودة إلى القراءة</button><button class="button secondary" data-action="reader-home">الرئيسية</button></div>
-      <div class="reader-title"><strong>تحرير صفحات: ${escapeHTML(lesson.name)}</strong><span>كل تعديل يُحفظ تلقائيًا</span></div>
+      <nav class="editor-section-tabs" aria-label="أقسام الدرس">
+        <button class="button small ${lessonEditorSection === "content" ? "" : "secondary"}" data-action="lesson-editor-section" data-section="content">محتوى الدرس</button>
+        <button class="button small ${lessonEditorSection === "summary" ? "" : "secondary"}" data-action="lesson-editor-section" data-section="summary">ملخص الدرس</button>
+        <button class="button small ${lessonEditorSection === "book" ? "" : "secondary"}" data-action="lesson-editor-section" data-section="book">كتاب الدرس</button>
+      </nav>
+      <div class="reader-title"><strong>تحرير: ${escapeHTML(lesson.name)}</strong><span>حفظ تلقائي · A4 · رقم الصفحة تلقائي</span></div>
+      <div class="reader-header-actions"><button class="button small secondary" data-action="undo-editor-change">تراجع</button><button class="button small secondary" data-action="redo-editor-change">إعادة</button><button class="button small secondary" data-action="copy-editor-page-other-lesson" ${page ? "" : "disabled"}>استنساخ الصفحة</button></div>
     </header>
     <div class="lesson-editor-layout">
       <aside class="lesson-editor-pages">
-        <div class="editor-pages-heading"><h2>صفحات الدرس</h2><div class="editor-page-add-actions"><button class="button small" data-action="add-editor-page">＋ صفحة</button><button class="button small secondary" data-action="add-editor-page" data-page-type="youtube">＋ فيديو YouTube</button></div></div>
+        <div class="editor-pages-heading"><h2>صفحات الدرس</h2><div class="editor-page-add-actions"><select id="lesson-page-type-add">${LESSON_PAGE_TYPES.map(([value,label]) => `<option value="${value}">${label}</option>`).join("")}</select><button class="button small" data-action="add-editor-page" data-selected-page-type>＋ صفحة</button></div></div>
         <div class="editor-page-list">${pageItems || `<p class="editor-media-empty">لم تتم إضافة صفحات بعد.</p>`}</div>
       </aside>
-      <div class="lesson-editor-workspace">${editor}</div>
+      <div class="lesson-editor-workspace">${sectionContent}</div>
     </div>
   </section>`;
 }

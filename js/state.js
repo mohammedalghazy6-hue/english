@@ -232,6 +232,13 @@ function ensureLessonPages(lesson) {
   lesson.pages = lesson.pages.map((page, index) => ({
     id: typeof page?.id === "string" && page.id ? page.id : `${lesson.id}-page-${index + 1}`,
     title: typeof page?.title === "string" ? page.title : `صفحة ${index + 1}`,
+    description: typeof page?.description === "string" ? page.description.slice(0, 500) : "",
+    pageType: ["text", "youtube", "image", "html", "multiple-choice", "true-false", "written", "matching", "flashcards", "audio"].includes(page?.pageType)
+      ? page.pageType
+      : "text",
+    hidden: page?.hidden === true,
+    locked: page?.locked === true,
+    availableAt: typeof page?.availableAt === "string" ? page.availableAt : "",
     ...(page?.pageType === "youtube" ? {
       pageType: "youtube",
       youtubeUrl: String(page.youtubeUrl || "").slice(0, 2048),
@@ -239,6 +246,7 @@ function ensureLessonPages(lesson) {
         || (/^[A-Za-z0-9_-]{11}$/.test(page.videoId || "") ? page.videoId : ""),
     } : {}),
     html: typeof page?.html === "string" ? page.html : "",
+    audio: isLessonAudioDataUrl(page?.audio) ? page.audio : "",
     ...(typeof page?.text === "string" ? { text: page.text } : {}),
     textToSpeechEnabled: page?.textToSpeechEnabled === true,
     ...(typeof page?.sectionId === "string" ? { sectionId: page.sectionId } : {}),
@@ -389,6 +397,11 @@ function normalizeLessonPageLayout(layout = {}) {
     paragraphSpacing: numberInRange(layout.paragraphSpacing, 10, 0, 40),
     fontFamily,
     fontSize: numberInRange(layout.fontSize, 16, 12, 36),
+    orientation: layout.orientation === "landscape" ? "landscape" : "portrait",
+    description: typeof layout.description === "string" ? layout.description.slice(0, 500) : "",
+    footer: typeof layout.footer === "string" ? layout.footer.slice(0, 300) : "",
+    backgroundColor: /^#[\da-f]{6}$/i.test(layout.backgroundColor || "") ? layout.backgroundColor : "#ffffff",
+    borderColor: /^#[\da-f]{6}$/i.test(layout.borderColor || "") ? layout.borderColor : "#dfe5eb",
   };
 }
 

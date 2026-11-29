@@ -1,6 +1,21 @@
 let editorSelection = null;
 let editorSelectedImage = null;
 let editorSelectedCell = null;
+let lessonEditorHistory = [];
+let lessonEditorFuture = [];
+
+function snapshotLessonEditorPages() {
+  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  return lesson ? JSON.stringify(ensureLessonPages(lesson)) : "";
+}
+
+function pushLessonEditorHistory() {
+  const snapshot = snapshotLessonEditorPages();
+  if (!snapshot || lessonEditorHistory.at(-1) === snapshot) return;
+  lessonEditorHistory.push(snapshot);
+  if (lessonEditorHistory.length > 50) lessonEditorHistory.shift();
+  lessonEditorFuture = [];
+}
 
 function lessonFontCss(fontName) {
   const font = LESSON_EDITOR_FONTS.find((item) => item.value === fontName) || LESSON_EDITOR_FONTS[0];
@@ -29,7 +44,10 @@ function restoreEditorSelection() {
 
 function editorPage() {
   const lesson = state.lessons.find((item) => item.id === activeLessonId);
-  return lesson ? ensureLessonPages(lesson).find((page) => page.id === $(".lesson-editor-content")?.dataset.pageId) : null;
+  const pageId = $(".lesson-editor-content")?.dataset.pageId
+    || $("[data-editor-youtube-url]")?.dataset.pageId
+    || $("[data-editor-page-title]")?.dataset.pageId;
+  return lesson ? ensureLessonPages(lesson).find((page) => page.id === pageId) : null;
 }
 
 function updateEditorLayoutStyles(layout) {
@@ -47,6 +65,7 @@ function persistRichEditor() {
   const editor = $(".lesson-editor-content");
   const page = editorPage();
   if (!editor || !page || readerMode !== "edit") return false;
+  pushLessonEditorHistory();
   page.html = sanitizeLessonEditorHtml(editor.innerHTML);
   page.richContent = true;
   delete page.text;

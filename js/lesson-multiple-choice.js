@@ -17,12 +17,12 @@ function pageMultipleChoiceResponseKey(lesson, question) {
   return `${respondentId}:${lesson.id}:${question.id}:${question.version || 1}`;
 }
 
-function renderEditorMultipleChoiceQuestions(page) {
+function renderEditorMultipleChoiceQuestions(page, trueFalse = false) {
   const questions = page.multipleChoiceQuestions || [];
   return `<section class="editor-multiple-choice">
     <div class="editor-multiple-choice-heading">
-      <div><h3>أسئلة الاختيار من متعدد</h3><p>أنشئ اختبارًا أو تصويتًا أو استبانة، وأضف من خيارين إلى عشرة خيارات لكل سؤال.</p></div>
-      <button type="button" class="button small" data-action="add-page-multiple-choice" data-page-id="${escapeHTML(page.id)}">＋ إضافة سؤال</button>
+      <div><h3>${trueFalse ? "أسئلة صح وخطأ" : "أسئلة الاختيار من متعدد"}</h3><p>${trueFalse ? "أضف عبارة وحدد ما إذا كانت صحيحة أو خاطئة." : "أنشئ اختبارًا أو تصويتًا أو استبانة، وأضف من خيارين إلى عشرة خيارات لكل سؤال."}</p></div>
+      <button type="button" class="button small" data-action="${trueFalse ? "add-page-true-false" : "add-page-multiple-choice"}" data-page-id="${escapeHTML(page.id)}">＋ إضافة سؤال</button>
     </div>
     <div class="editor-multiple-choice-list">${questions.map((question) => `<article class="editor-multiple-choice-item">
       <div><strong>السؤال ${question.number}: ${escapeHTML(question.prompt)}</strong><span>${pageMultipleChoiceModeName(question.mode)} · ${question.options.length} خيارات${question.mode === "quiz" ? ` · ${question.correctOptions.length} إجابة صحيحة` : ""}${question.explanation ? " · شرح مضاف" : ""}</span></div>
@@ -97,6 +97,54 @@ function removePageMultipleChoiceOption(target) {
   }
   row.remove();
   reindexPageMultipleChoiceOptions();
+}
+
+function openLessonPageTrueFalseForm(pageId) {
+  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  if (!lesson || state.role !== "teacher" || readerMode !== "edit") return;
+  const page = ensureLessonPages(lesson).find((item) => item.id === pageId);
+  if (!page) {
+    notify("تعذر العثور على صفحة السؤال.");
+    return;
+  }
+  const nextNumber = Math.max(0, ...(page.multipleChoiceQuestions || []).map((item) => item.number)) + 1;
+  openModal("إضافة سؤال صح وخطأ", `<form>
+    <div class="field"><label>رقم السؤال</label><input name="number" type="number" min="1" max="9999" value="${nextNumber}" required></div>
+    <div class="field"><label>نص العبارة</label><textarea name="prompt" maxlength="500" rows="3" required></textarea></div>
+    <div class="field"><label>الإجابة الصحيحة</label><select name="answer"><option value="0">صح</option><option value="1">خطأ</option></select></div>
+    <div class="field"><label>توضيح الإجابة (اختياري)</label><textarea name="explanation" maxlength="1000" rows="2"></textarea></div>
+    <div class="form-actions"><button class="button" type="submit">إضافة السؤال</button><button type="button" class="button ghost" data-action="close-modal">إلغاء</button></div>
+  </form>`, (data) => {
+    const prompt = String(data.get("prompt") || "").trim();
+    const number = Number(data.get("number"));
+    if (!prompt || !Number.isInteger(number) || number < 1 || number > 9999) {
+      notify("أدخل نصًا ورقم سؤال صحيحًا.");
+      return;
+    }
+    if ((page.multipleChoiceQuestions || []).some((item) => item.number === number)) {
+      notify("رقم السؤال مستخدم بالفعل في هذه الصفحة.");
+      return;
+    }
+    const previous = [...(page.multipleChoiceQuestions || [])];
+    page.multipleChoiceQuestions = [...previous, {
+      id: `${page.id}-true-false-${Date.now()}`,
+      number,
+      version: 1,
+      prompt: prompt.slice(0, 500),
+      mode: "quiz",
+      options: ["صح", "خطأ"],
+      correctOptions: [Number(data.get("answer"))],
+      allowMultiple: false,
+      explanation: String(data.get("explanation") || "").trim().slice(0, 1000),
+    }];
+    if (!save()) {
+      page.multipleChoiceQuestions = previous;
+      return;
+    }
+    closeModal();
+    render();
+    notify("تمت إضافة سؤال صح وخطأ.");
+  });
 }
 
 function openLessonPageMultipleChoiceForm(pageId, questionId = "") {

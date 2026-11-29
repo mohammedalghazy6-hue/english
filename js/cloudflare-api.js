@@ -247,6 +247,18 @@ async function cloudflareUpdateBook(id, changes) {
   });
 }
 
+async function cloudflareCopyBook(id) {
+  return itqanApi(`/api/books/${encodeURIComponent(id)}/copy`, { method: "POST", body: "{}" });
+}
+
+async function cloudflareCopyCourse(id) {
+  return itqanApi(`/api/courses/${encodeURIComponent(id)}/copy`, { method: "POST", body: "{}" });
+}
+
+async function cloudflareCopyLesson(id) {
+  return itqanApi(`/api/lessons/${encodeURIComponent(id)}/copy`, { method: "POST", body: "{}" });
+}
+
 async function cloudflareDeleteBook(id) {
   return itqanApi(`/api/books/${encodeURIComponent(id)}`, { method: "DELETE", body: "{}" });
 }

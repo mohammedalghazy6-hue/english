@@ -295,12 +295,34 @@ function renderSettings() {
       <div id="cloud-student-list" class="student-list"><span class="help-text">جار تحميل الطلاب السحابيين…</span></div>
     </section>
     <section class="panel" style="margin-bottom:16px">
+      <div class="panel-header"><div><h2>الكتب</h2><p>أنشئ كتابًا وحدد غلافه والمرحلة والمستوى وعدد الوحدات.</p></div></div>
+      <form id="cloud-book-form" class="form-grid">
+        <div class="field"><label for="cloud-book-name">اسم الكتاب</label><input id="cloud-book-name" name="name" maxlength="120" required></div>
+        <div class="field"><label for="cloud-book-status">الحالة</label><select id="cloud-book-status" name="status"><option value="published">منشور</option><option value="draft">مسودة</option><option value="archived">مؤرشف</option></select></div>
+        <div class="field"><label for="cloud-book-subject">المادة الدراسية</label><input id="cloud-book-subject" name="subject" maxlength="100" value="اللغة الإنجليزية"></div>
+        <div class="field"><label for="cloud-book-cover">غلاف الكتاب</label><select id="cloud-book-cover" name="coverPath">${Array.from({length:25}, (_, i) => `<option value="assets/book cover/book (${i + 1}).jpg">غلاف ${i + 1}</option>`).join("")}</select></div>
+        <div class="field"><label for="cloud-book-unit-count">عدد الوحدات</label><input id="cloud-book-unit-count" name="unitCount" type="number" min="0" max="100" value="0"></div>
+        <div class="field"><label for="cloud-book-stage">المرحلة</label><select id="cloud-book-stage" name="stage"><option value="">جميع المراحل</option><option>المرحلة الابتدائية</option><option>المرحلة المتوسطة</option><option>المرحلة الثانوية</option></select></div>
+        <div class="field"><label for="cloud-book-level">المستوى</label><select id="cloud-book-level" name="level"><option value="">جميع المستويات</option><option>المستوى الأول</option><option>المستوى الثاني</option><option>المستوى الثالث</option><option>المستوى الرابع</option></select></div>
+        <div class="field"><label for="cloud-book-order">الترتيب</label><input id="cloud-book-order" name="sortOrder" type="number" min="0" max="10000" value="0"></div>
+        <div class="field full"><label for="cloud-book-description">الوصف</label><textarea id="cloud-book-description" name="description" maxlength="2000"></textarea></div>
+        <div class="field"><button class="button" type="submit">إنشاء كتاب</button></div>
+      </form>
+      <div id="cloud-book-list" class="student-list" style="margin-top:12px"><span class="help-text">جار تحميل الكتب…</span></div>
+    </section>
+    <section class="panel" style="margin-bottom:16px">
       <div class="panel-header"><div><h2>الوحدات والدورات</h2><p>أنشئ وحدات تعليمية لتنظيم الدروس.</p></div></div>
       <form id="cloud-course-form" class="form-grid">
         <div class="field"><label for="cloud-course-name">اسم الوحدة</label><input id="cloud-course-name" name="name" maxlength="120" required></div>
+        <div class="field"><label for="cloud-course-book">الكتاب</label><select id="cloud-course-book" name="bookId"><option value="">دون كتاب</option></select></div>
         <div class="field"><label for="cloud-course-status">الحالة</label><select id="cloud-course-status" name="status"><option value="published">منشورة</option><option value="draft">مسودة</option><option value="archived">مؤرشفة</option></select></div>
         <div class="field"><label for="cloud-course-order">ترتيب الوحدة</label><input id="cloud-course-order" name="sortOrder" type="number" min="0" max="10000" value="0"></div>
+        <div class="field"><label for="cloud-course-number">رقم الوحدة</label><input id="cloud-course-number" name="unitNumber" type="number" min="0" max="10000" value="1"></div>
+        <div class="field"><label for="cloud-course-stage">المرحلة</label><select id="cloud-course-stage" name="stage"><option value="">جميع المراحل</option><option>المرحلة الابتدائية</option><option>المرحلة المتوسطة</option><option>المرحلة الثانوية</option></select></div>
+        <div class="field"><label for="cloud-course-level">المستوى</label><select id="cloud-course-level" name="level"><option value="">جميع المستويات</option><option>المستوى الأول</option><option>المستوى الثاني</option><option>المستوى الثالث</option><option>المستوى الرابع</option></select></div>
+        <div class="field"><label for="cloud-course-cover">غلاف الوحدة</label><select id="cloud-course-cover" name="coverPath"><option value="">بدون غلاف</option>${Array.from({length:25}, (_, i) => `<option value="assets/book cover/book (${i + 1}).jpg">غلاف ${i + 1}</option>`).join("")}</select></div>
         <div class="field full"><label for="cloud-course-description">الوصف</label><textarea id="cloud-course-description" name="description" maxlength="2000"></textarea></div>
+        <div class="field full"><label for="cloud-course-objectives">أهداف الوحدة</label><textarea id="cloud-course-objectives" name="objectives" maxlength="4000"></textarea></div>
         <div class="field"><button class="button" type="submit">إنشاء وحدة</button></div>
       </form>
       <div id="cloud-course-list" class="student-list" style="margin-top:12px"><span class="help-text">جار تحميل الوحدات…</span></div>
@@ -313,7 +335,19 @@ function renderSettings() {
         <div class="field"><label for="cloud-lesson-status">حالة الدرس</label><select id="cloud-lesson-status" name="status"><option value="draft">مسودة</option><option value="published">منشور</option><option value="scheduled">مجدول</option></select></div>
         <div class="field"><label for="cloud-lesson-publish">موعد النشر</label><input id="cloud-lesson-publish" name="publishAt" type="datetime-local"></div>
         <div class="field"><label for="cloud-lesson-order">ترتيب الدرس</label><input id="cloud-lesson-order" name="sortOrder" type="number" min="0" max="10000" value="0"></div>
+        <div class="field"><label for="cloud-lesson-number">رقم الدرس</label><input id="cloud-lesson-number" name="lessonNumber" type="number" min="0" max="10000" value="1"></div>
+        <div class="field"><label for="cloud-lesson-duration">المدة التقديرية بالدقائق</label><input id="cloud-lesson-duration" name="durationMinutes" type="number" min="0" max="1440" value="45"></div>
+        <div class="field"><label for="cloud-lesson-difficulty">مستوى الصعوبة</label><select id="cloud-lesson-difficulty" name="difficulty"><option value="beginner">مبتدئ</option><option value="medium" selected>متوسط</option><option value="advanced">متقدم</option></select></div>
+        <div class="field"><label for="cloud-lesson-available">تاريخ الإتاحة</label><input id="cloud-lesson-available" name="availableAt" type="datetime-local"></div>
+        <div class="field"><label for="cloud-lesson-stage">المرحلة</label><select id="cloud-lesson-stage" name="stage"><option value="">جميع المراحل</option><option>المرحلة الابتدائية</option><option>المرحلة المتوسطة</option><option>المرحلة الثانوية</option></select></div>
+        <div class="field"><label for="cloud-lesson-level">المستوى</label><select id="cloud-lesson-level" name="level"><option value="">جميع المستويات</option><option>المستوى الأول</option><option>المستوى الثاني</option><option>المستوى الثالث</option><option>المستوى الرابع</option></select></div>
+        <div class="field"><label for="cloud-lesson-cover">غلاف الدرس</label><select id="cloud-lesson-cover" name="coverPath"><option value="">بدون غلاف</option>${Array.from({length:25}, (_, i) => `<option value="assets/book cover/book (${i + 1}).jpg">غلاف ${i + 1}</option>`).join("")}</select></div>
         <div class="field full"><label for="cloud-lesson-description">الوصف</label><textarea id="cloud-lesson-description" name="description" maxlength="2000"></textarea></div>
+        <div class="field full"><label for="cloud-lesson-objectives">أهداف التعلم</label><textarea id="cloud-lesson-objectives" name="objectives" maxlength="4000"></textarea></div>
+        <div class="field full"><label for="cloud-lesson-prerequisites">المتطلبات السابقة</label><textarea id="cloud-lesson-prerequisites" name="prerequisites" maxlength="2000"></textarea></div>
+        <div class="field full"><label for="cloud-lesson-summary">ملخص الدرس</label><textarea id="cloud-lesson-summary" name="summaryText" maxlength="5000"></textarea></div>
+        <div class="field"><label for="cloud-lesson-reference-name">مرجع الدرس</label><input id="cloud-lesson-reference-name" name="referenceName" maxlength="200"></div>
+        <div class="field"><label for="cloud-lesson-reference-url">رابط المرجع</label><input id="cloud-lesson-reference-url" name="referenceUrl" type="url" maxlength="1000"></div>
         <div class="field full"><label for="cloud-lesson-content">محتوى الدرس (HTML)</label><textarea id="cloud-lesson-content" name="content" maxlength="50000" placeholder="<h2>عنوان الدرس</h2><p>المحتوى التعليمي...</p>"></textarea><small>يمكن تقسيم المحتوى إلى صفحات بإضافة &lt;!-- lesson-page-break --&gt; بين الأجزاء.</small></div>
         <div class="field full"><label for="cloud-lesson-vocabulary">كلمات إنجليزية وترجمتها</label><textarea id="cloud-lesson-vocabulary" name="vocabulary" maxlength="20000" placeholder="apple | تفاحة&#10;learn | يتعلم"></textarea><small>أدخل كلمة وترجمتها في كل سطر، وافصل بينهما بعلامة |. يتيح الدرس النطق الآلي للكلمات.</small></div>
         <div class="field full"><label for="cloud-lesson-flashcards">بطاقات تعليمية</label><textarea id="cloud-lesson-flashcards" name="flashcards" maxlength="20000" placeholder="What is your name? | ما اسمك؟&#10;Good morning | صباح الخير"></textarea><small>أدخل واجهة البطاقة وخلفيتها في كل سطر، وافصل بينهما بعلامة |.</small></div>

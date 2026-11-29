@@ -148,6 +148,27 @@ document.addEventListener("change", (event) => {
     event.target.value = "";
     return;
   }
+  if (event.target.matches("[data-editor-audio]")) {
+    const file = event.target.files?.[0];
+    const lesson = state.lessons.find((item) => item.id === activeLessonId);
+    const page = lesson && getLessonPages(lesson).find((item) => item.id === $(".lesson-editor-content")?.dataset.pageId);
+    event.target.value = "";
+    if (!page || !file) return;
+    if (!/^audio\/(?:mpeg|mp3|wav|x-wav|ogg|webm|aac|mp4|m4a|x-m4a|flac)$/i.test(file.type)) {
+      notify("اختر ملفًا صوتيًا بصيغة MP3 أو WAV أو OGG أو AAC.");
+      return;
+    }
+    if (file.size > 1_500_000) {
+      notify("الحد الأقصى لحجم الملف الصوتي 1.5 ميغابايت.");
+      return;
+    }
+    readSmallFile(file, 1_500_000).then((source) => {
+      if (!isLessonAudioDataUrl(source)) throw new Error("تعذر قراءة الملف الصوتي.");
+      page.audio = source;
+      if (save()) { render(); notify("تم حفظ الملف الصوتي."); }
+    }).catch((error) => notify(error.message));
+    return;
+  }
   if (event.target.matches("[data-editor-format]")) {
     const format = event.target.dataset.editorFormat;
     if (format === "fontFamily") {
@@ -167,6 +188,42 @@ document.addEventListener("change", (event) => {
     event.target.value = "";
     return;
   }
+  if (event.target.matches("[data-summary-field]")) {
+    const lesson = state.lessons.find((item) => item.id === activeLessonId);
+    if (!lesson) return;
+    lesson.summary = lesson.summary && typeof lesson.summary === "object" ? lesson.summary : { concepts: "", definitions: "", rules: "", notes: "" };
+    lesson.summary[event.target.dataset.summaryField] = event.target.value.slice(0, 5000);
+    save();
+    return;
+  }
+  if (event.target.matches("[data-editor-page-description]")) {
+    const page = editorPage();
+    if (page) { page.description = event.target.value.slice(0, 500); save(); }
+    return;
+  }
+  if (event.target.matches("[data-editor-page-footer]")) {
+    const page = editorPage();
+    if (page) { page.layout = normalizeLessonPageLayout({ ...page.layout, footer: event.target.value }); save(); }
+    return;
+  }
+  if (event.target.matches("[data-editor-page-type]")) {
+    const page = editorPage();
+    if (page) { page.pageType = event.target.value; save(); render(); }
+    return;
+  }
+  if (event.target.matches("[data-editor-page-hidden],[data-editor-page-locked]")) {
+    const page = editorPage();
+    if (!page) return;
+    if (event.target.matches("[data-editor-page-hidden]")) page.hidden = event.target.checked;
+    if (event.target.matches("[data-editor-page-locked]")) page.locked = event.target.checked;
+    save();
+    return;
+  }
+  if (event.target.matches("[data-editor-page-available]")) {
+    const page = editorPage();
+    if (page) { page.availableAt = event.target.value ? new Date(event.target.value).toISOString() : ""; save(); }
+    return;
+  }
   if (event.target.matches("[data-editor-layout]")) {
     const page = editorPage();
     if (!page) return;
@@ -175,7 +232,9 @@ document.addEventListener("change", (event) => {
       notify("اختر خطًا مفعّلًا.");
       return;
     }
-    const value = key === "fontFamily" ? event.target.value : Number(event.target.value);
+    const value = ["fontFamily", "orientation", "backgroundColor", "borderColor"].includes(key)
+      ? event.target.value
+      : Number(event.target.value);
     page.layout = normalizeLessonPageLayout({ ...page.layout, [key]: value });
     updateEditorLayoutStyles(page.layout);
     const saved = save();
@@ -322,6 +381,18 @@ document.addEventListener("input", (event) => {
     if (status) status.textContent = saved ? "تم الحفظ محليًا." : "تعذر الحفظ محليًا.";
     return;
   }
+  if (event.target.matches("[data-editor-html-source]")) {
+    const page = editorPage();
+    if (!page || page.pageType !== "html") return;
+    page.html = sanitizeLessonEditorHtml(event.target.value);
+    page.richContent = true;
+    const visualEditor = $(".lesson-editor-content");
+    if (visualEditor && visualEditor !== event.target) visualEditor.innerHTML = page.html;
+    const saved = save();
+    const status = $(".editor-save-state");
+    if (status) status.textContent = saved ? "تم الحفظ محليًا." : "تعذر الحفظ محليًا.";
+    return;
+  }
   if (event.target.matches(".lesson-editor-content")) {
     persistRichEditor();
     return;
@@ -330,7 +401,9 @@ document.addEventListener("input", (event) => {
     const page = editorPage();
     if (!page) return;
     const key = event.target.dataset.editorLayout;
-    const value = key === "fontFamily" ? event.target.value : Number(event.target.value);
+    const value = ["fontFamily", "orientation", "backgroundColor", "borderColor"].includes(key)
+      ? event.target.value
+      : Number(event.target.value);
     page.layout = normalizeLessonPageLayout({ ...page.layout, [key]: value });
     updateEditorLayoutStyles(page.layout);
     const saved = save();
@@ -602,6 +675,15 @@ document.addEventListener("submit", async (event) => {
           coverPath: String(data.get("coverPath") || ""),
           stage: String(data.get("stage") || ""),
           level: String(data.get("level") || ""),
+          lessonNumber: data.get("lessonNumber") === null ? null : Number(data.get("lessonNumber")),
+          durationMinutes: data.get("durationMinutes") === null ? null : Number(data.get("durationMinutes")),
+          difficulty: String(data.get("difficulty") || "medium"),
+          objectives: String(data.get("objectives") || ""),
+          prerequisites: String(data.get("prerequisites") || ""),
+          availableAt: data.get("availableAt") ? new Date(String(data.get("availableAt"))).toISOString() : "",
+          summaryText: String(data.get("summaryText") || ""),
+          referenceName: String(data.get("referenceName") || ""),
+          referenceUrl: String(data.get("referenceUrl") || ""),
           classIds: data.getAll("classIds").map(String),
           mediaIds: data.getAll("mediaIds").map(String),
           blocks: [
@@ -628,6 +710,7 @@ document.addEventListener("submit", async (event) => {
         await cloudflareCreateBook({
           name: String(data.get("name") || "").trim(),
           description: String(data.get("description") || "").trim(),
+          subject: String(data.get("subject") || ""),
           coverPath: String(data.get("coverPath") || ""),
           unitCount: Number(data.get("unitCount")),
           stage: String(data.get("stage") || ""),
@@ -653,6 +736,8 @@ document.addEventListener("submit", async (event) => {
         await cloudflareCreateCourse({
           name: String(data.get("name") || "").trim(),
           description: String(data.get("description") || "").trim(),
+          unitNumber: Number(data.get("unitNumber")),
+          objectives: String(data.get("objectives") || ""),
           status: String(data.get("status") || "published"),
           sortOrder: Number(data.get("sortOrder")),
           bookId: String(data.get("bookId") || ""),
@@ -752,6 +837,41 @@ document.addEventListener("submit", async (event) => {
     notify("تم حفظ بيانات الملف الشخصي.");
     return;
   }
+});
+
+document.addEventListener("dragstart", (event) => {
+  const row = event.target.closest("[data-editor-page-drag]");
+  if (!row) return;
+  event.dataTransfer?.setData("text/plain", row.dataset.editorPageDrag);
+});
+
+document.addEventListener("dragover", (event) => {
+  if (event.target.closest("[data-editor-page-drag]")) event.preventDefault();
+});
+
+document.addEventListener("drop", (event) => {
+  const row = event.target.closest("[data-editor-page-drag]");
+  if (!row) return;
+  event.preventDefault();
+  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  if (!lesson || state.role !== "teacher" || readerMode !== "edit") return;
+  const pages = ensureLessonPages(lesson);
+  const from = Number(event.dataTransfer?.getData("text/plain"));
+  const to = Number(row.dataset.editorPageDrag);
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < 0 || from >= pages.length || to >= pages.length || from === to) return;
+  pushLessonEditorHistory();
+  const [moved] = pages.splice(from, 1);
+  pages.splice(to, 0, moved);
+  remapLessonReaderReferences(lesson.id, (pageIndex) => {
+    if (pageIndex === 0) return 0;
+    const contentIndex = pageIndex - 1;
+    if (contentIndex === from) return to + 1;
+    if (from < to && contentIndex > from && contentIndex <= to) return pageIndex - 1;
+    if (from > to && contentIndex >= to && contentIndex < from) return pageIndex + 1;
+    return pageIndex;
+  });
+  readerPageIndex = to + 1;
+  save(); render();
 });
 
 render();
