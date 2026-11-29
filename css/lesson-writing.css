@@ -7,6 +7,8 @@
 .editor-writing-item > div:first-child { display: grid; gap: 4px; min-width: 0; }
 .editor-writing-item strong { color: #34443f; font-size: 11px; }
 .editor-writing-item span { color: var(--muted); font-size: 10px; }
+.writing-form-option { display: flex; align-items: center; gap: 8px; color: #536879; font-size: 11px; }
+.writing-form-option input { accent-color: #256ca5; }
 .lesson-page-writing { display: grid; gap: 12px; margin: 14px 18px 22px; padding-top: 14px; border-top: 1px solid #e4e9ee; }
 .lesson-page-writing > h2 { margin: 0; color: #173c64; font-size: 16px; }
 .page-writing-question { display: grid; gap: 10px; padding: 14px; background: #f7f9fb; border: 1px solid #e4eaf0; border-radius: 11px; }
@@ -19,10 +21,38 @@
 .page-writing-feedback { min-height: 1.5em; margin: 0; color: #506577; font-size: 11px; }
 .page-writing-feedback.correct { color: #1d6b43; }
 .page-writing-feedback.incorrect { color: #a53d3d; }
+.page-writing-meta, .cloud-writing-source, .cloud-writing-limits { margin: 0; color: #64798a; font-size: 11px; }
+.page-writing-rubric, .writing-student-criteria { padding: 10px 12px; color: #42586b; background: #fff; border: 1px solid #e2e9ef; border-radius: 8px; font-size: 11px; }
+.page-writing-rubric ul, .writing-student-criteria ul { margin: 6px 0 0; padding-inline-start: 20px; line-height: 1.8; }
+.cloud-writing-question-list, .writing-response-review-list, .writing-submission-history { display: grid; gap: 10px; }
+.cloud-writing-question-card { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px; background: #fff; border: 1px solid #e3eaf0; border-radius: 10px; }
+.cloud-writing-question-card > div:first-child { display: grid; gap: 5px; }
+.cloud-writing-question-card strong { color: #30475b; line-height: 1.7; }
+.cloud-writing-question-card p { margin: 0; color: #6b7f90; font-size: 11px; }
+.cloud-writing-question-card small { color: #718496; font-size: 10px; }
+.cloud-writing-question-card .cloud-writing-status { color: #365f7d; font-weight: 650; }
+.cloud-writing-question-card .card-actions { flex-wrap: wrap; }
+.cloud-writing-feedback { margin: 6px 0 0; padding: 9px 11px; color: #315d43; background: #eff8f2; border-inline-start: 3px solid #62a77b; border-radius: 5px; font-size: 11px; line-height: 1.7; white-space: pre-wrap; }
+.cloud-writing-instructions { margin: 0; color: #485e70; line-height: 1.8; white-space: pre-wrap; }
+.writing-word-counter { margin: 0; color: #536a7d; font-size: 11px; }
+.writing-word-counter.is-out-of-range { color: #a53d3d; }
+.writing-submission-history { margin-top: 14px; }
+.writing-submission-history h3 { margin: 0; color: #3a5265; font-size: 13px; }
+.writing-response-history, .writing-response-review { display: grid; gap: 8px; padding: 12px; background: #f8fafc; border: 1px solid #e2e9ef; border-radius: 9px; }
+.writing-response-history pre, .writing-response-review pre, .writing-grade-response pre { margin: 0; padding: 11px; color: #344a5d; background: #fff; border: 1px solid #e5ebf0; border-radius: 7px; font: inherit; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.writing-response-history small { color: #748799; font-size: 10px; }
+.writing-response-heading, .writing-response-review header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.writing-response-heading span, .writing-response-review header span { color: #6c7f90; font-size: 10px; }
+.writing-review-context { margin-bottom: 12px; padding: 12px; background: #f7f9fb; border-radius: 9px; line-height: 1.8; }
+.writing-review-context h3, .writing-review-context p { margin: 0 0 7px; }
+.writing-review-context p:last-child { margin-bottom: 0; }
+.writing-grade-response { display: grid; gap: 9px; margin-bottom: 12px; }
 
 @media (max-width: 700px) {
   .editor-writing-heading, .editor-writing-item { align-items: stretch; flex-direction: column; }
   .lesson-page-writing { margin-right: 10px; margin-left: 10px; }
+  .cloud-writing-question-card { align-items: stretch; flex-direction: column; }
+  .writing-response-heading, .writing-response-review header { align-items: flex-start; flex-direction: column; }
 }
 
 @media print {
@@ -30,4 +60,5 @@
   .page-writing-actions { display: none; }
   .page-writing-hint[hidden] { display: none; }
   .page-writing-question textarea { min-height: 45px; }
+  .cloud-writing-question-card .card-actions, .writing-response-review button { display: none; }
 }

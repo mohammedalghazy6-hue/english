@@ -8,6 +8,8 @@
     "check": "node scripts/check-project.js",
     "test:integration": "node --test tests/integration.test.js tests/offline-drafts.test.js",
     "test:flashcards": "node --test tests/lesson-flashcards.test.js",
+    "test:matching": "node --test tests/lesson-matching.test.js",
+    "test:writing": "node --test tests/lesson-writing.test.js",
     "benchmark:performance": "node scripts/benchmark-performance.js",
     "verify:production": "node scripts/verify-production.js",
     "auth:reset-teacher": "node scripts/reset-teacher-password.js",

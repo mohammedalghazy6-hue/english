@@ -390,10 +390,28 @@ function ensureLessonPages(lesson) {
         seenAnswers.add(normalized);
         return [text];
       });
-      if (!answers.length) return [];
+      const manualGrading = question.manualGrading === true;
+      if (!answers.length && !manualGrading) return [];
+      const normalizeWritingItems = (items) => [...new Set((Array.isArray(items) ? items : [])
+        .flatMap((item) => typeof item === "string" && item.trim() ? [item.trim().slice(0, 250)] : []))].slice(0, 30);
+      const minWords = Math.max(0, Math.min(10000, Math.floor(Number(question.minWords) || 0)));
+      const maxWords = Math.max(minWords, Math.max(1, Math.min(20000, Math.floor(Number(question.maxWords) || 1000))));
       return [{
         id: typeof question.id === "string" && question.id ? question.id : `${page.id}-written-${questionIndex + 1}`,
-        prompt: question.prompt.trim().slice(0, 500),
+        cloudId: typeof question.cloudId === "string" ? question.cloudId.slice(0, 180) : "",
+        prompt: question.prompt.trim().slice(0, 2000),
+        instructions: typeof question.instructions === "string" ? question.instructions.trim().slice(0, 10000) : "",
+        responseType: ["short", "long", "paragraph", "essay", "code"].includes(question.responseType) ? question.responseType : "short",
+        minWords,
+        maxWords,
+        modelAnswer: typeof question.modelAnswer === "string" ? question.modelAnswer.slice(0, 20000) : "",
+        rubric: normalizeWritingItems(question.rubric),
+        requiredElements: normalizeWritingItems(question.requiredElements),
+        maxAttempts: Math.max(1, Math.min(20, Math.floor(Number(question.maxAttempts) || 1))),
+        allowResubmission: question.allowResubmission === true,
+        allowEditAfterSubmit: question.allowEditAfterSubmit === true,
+        published: question.published !== false,
+        manualGrading,
         answers,
         hint: typeof question.hint === "string" ? question.hint.trim().slice(0, 500) : "",
       }];

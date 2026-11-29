@@ -142,6 +142,60 @@ function normalizedAnswerText(value) {
     .trim();
 }
 
+function countWritingWords(value) {
+  const text = String(value || "").trim();
+  return text ? text.split(/\s+/u).length : 0;
+}
+
+function parseWritingItems(value) {
+  try {
+    const parsed = JSON.parse(String(value || "[]"));
+    return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function serializeWritingQuestion(row, includeModelAnswer = false) {
+  const result = {
+    id: row.id,
+    localQuestionId: row.local_question_id,
+    lessonId: row.lesson_id,
+    pageId: row.page_id,
+    lessonName: row.lesson_name,
+    pageTitle: row.page_title || "",
+    prompt: row.prompt,
+    instructions: row.instructions || "",
+    responseType: row.response_type,
+    minWords: Number(row.min_words),
+    maxWords: Number(row.max_words),
+    rubric: parseWritingItems(row.rubric_json),
+    requiredElements: parseWritingItems(row.required_elements_json),
+    maxAttempts: Number(row.max_attempts),
+    allowResubmission: Boolean(row.allow_resubmission),
+    allowEditAfterSubmit: Boolean(row.allow_edit_after_submit),
+    published: Boolean(row.is_published),
+    active: Boolean(row.is_active),
+  };
+  if (includeModelAnswer) result.modelAnswer = row.model_answer || "";
+  if (row.response_count !== undefined) result.responseCount = Number(row.response_count);
+  if (row.attempt_count !== undefined) result.attemptCount = Number(row.attempt_count);
+  if (row.latest_submission_id) {
+    result.latestSubmission = {
+      id: row.latest_submission_id,
+      attemptNumber: Number(row.latest_attempt_number),
+      status: row.latest_status,
+      score: row.latest_score === null ? null : Number(row.latest_score),
+      feedback: row.latest_feedback || "",
+      response: row.latest_response_text || "",
+      wordCount: Number(row.latest_word_count || 0),
+      submittedAt: row.latest_submitted_at,
+      gradedAt: row.latest_graded_at || null,
+    };
+  }
+  return result;
+}
+
 function inspectMediaSignature(bytes, declaredType) {
   const data = new Uint8Array(bytes);
   const first = (count) => Array.from(data.slice(0, count));
@@ -2370,6 +2424,362 @@ export default {
           throw error;
         }
         return json({ ok: true, question: { id, code, prompt, type } }, 201, cors);
+      }
+
+      if (url.pathname === "/api/writing-questions" && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session) return json({ error: "Authentication required" }, 401, cors);
+        const { page, limit, offset } = parsePagination(url, 100);
+        let rows;
+        let count;
+        if (session.role === "teacher") {
+          rows = await env.DB.prepare(`
+            SELECT q.*,
+                   (SELECT COUNT(*) FROM writing_submissions ws WHERE ws.question_id = q.id) AS response_count
+            FROM writing_questions q
+            WHERE q.teacher_id = ? AND q.is_active = 1
+            ORDER BY q.updated_at DESC LIMIT ? OFFSET ?
+          `).bind(session.user_id, limit, offset).all();
+          count = await env.DB.prepare(
+            "SELECT COUNT(*) AS count FROM writing_questions WHERE teacher_id = ? AND is_active = 1",
+          ).bind(session.user_id).first();
+          return json({
+            questions: (rows.results || []).map((row) => serializeWritingQuestion(row, true)),
+            pagination: paginationMeta(count?.count, page, limit),
+          }, 200, cors);
+        }
+        rows = await env.DB.prepare(`
+          SELECT q.id, q.local_question_id, q.lesson_id, q.page_id, q.lesson_name, q.page_title,
+                 q.prompt, q.instructions, q.response_type, q.min_words, q.max_words,
+                 q.rubric_json, q.required_elements_json, q.max_attempts,
+                 q.allow_resubmission, q.allow_edit_after_submit, q.is_published, q.is_active,
+                 (SELECT COUNT(*) FROM writing_submissions ws
+                  WHERE ws.question_id = q.id AND ws.student_id = ?) AS attempt_count,
+                 latest.id AS latest_submission_id,
+                 latest.attempt_number AS latest_attempt_number,
+                 latest.status AS latest_status,
+                 latest.score AS latest_score,
+                 latest.feedback AS latest_feedback,
+                 latest.response_text AS latest_response_text,
+                 latest.word_count AS latest_word_count,
+                 latest.submitted_at AS latest_submitted_at,
+                 latest.graded_at AS latest_graded_at
+          FROM writing_questions q
+          JOIN teachers t ON t.id = q.teacher_id AND t.active = 1
+          LEFT JOIN writing_submissions latest
+            ON latest.id = (
+              SELECT ws.id FROM writing_submissions ws
+              WHERE ws.question_id = q.id AND ws.student_id = ?
+              ORDER BY ws.attempt_number DESC LIMIT 1
+            )
+          WHERE q.teacher_id = ? AND q.is_active = 1 AND q.is_published = 1
+          ORDER BY q.updated_at DESC LIMIT ? OFFSET ?
+        `).bind(session.user_id, session.user_id, session.teacher_id, limit, offset).all();
+        count = await env.DB.prepare(`
+          SELECT COUNT(*) AS count FROM writing_questions q
+          JOIN teachers t ON t.id = q.teacher_id AND t.active = 1
+          WHERE q.teacher_id = ? AND q.is_active = 1 AND q.is_published = 1
+        `).bind(session.teacher_id).first();
+        return json({
+          questions: (rows.results || []).map((row) => serializeWritingQuestion(row)),
+          pagination: paginationMeta(count?.count, page, limit),
+        }, 200, cors);
+      }
+
+      if (url.pathname === "/api/writing-questions" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const localQuestionId = String(body.localQuestionId || "").trim();
+        const lessonId = String(body.lessonId || "").trim();
+        const pageId = String(body.pageId || "").trim();
+        const lessonName = String(body.lessonName || "").trim();
+        const pageTitle = String(body.pageTitle || "").trim();
+        const prompt = String(body.prompt || "").trim();
+        const instructions = String(body.instructions || "").trim();
+        const modelAnswer = String(body.modelAnswer || "").trim();
+        const responseType = String(body.responseType || "");
+        const minWords = Number(body.minWords);
+        const maxWords = Number(body.maxWords);
+        const maxAttempts = Number(body.maxAttempts);
+        if (!localQuestionId || localQuestionId.length > 180
+          || !lessonId || lessonId.length > 180 || !pageId || pageId.length > 180
+          || !lessonName || lessonName.length > 200 || pageTitle.length > 200
+          || !prompt || prompt.length > 2000 || instructions.length > 10000
+          || modelAnswer.length > 20000
+          || !["short", "long", "paragraph", "essay", "code"].includes(responseType)
+          || !Number.isInteger(minWords) || minWords < 0 || minWords > 10000
+          || !Number.isInteger(maxWords) || maxWords < 1 || maxWords > 20000 || maxWords < minWords
+          || !Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 20) {
+          return json({ error: "Writing question fields are invalid or exceed their allowed limits" }, 400, cors);
+        }
+        const normalizeWritingItems = (value, label) => {
+          if (value === undefined) return { items: [] };
+          if (!Array.isArray(value) || value.length > 30
+            || value.some((item) => typeof item !== "string" || item.trim().length > 250)) {
+            return { error: `${label} must contain up to 30 text items of at most 250 characters` };
+          }
+          const seen = new Set();
+          const items = value.flatMap((item) => {
+            const text = item.trim();
+            const normalized = text.normalize("NFKC").toLocaleLowerCase();
+            if (!text || seen.has(normalized)) return [];
+            seen.add(normalized);
+            return [text];
+          });
+          return { items };
+        };
+        const rubric = normalizeWritingItems(body.rubric, "rubric");
+        const requiredElements = normalizeWritingItems(body.requiredElements, "requiredElements");
+        if (rubric.error || requiredElements.error) {
+          return json({ error: rubric.error || requiredElements.error }, 400, cors);
+        }
+        if (typeof body.allowResubmission !== "boolean"
+          || typeof body.allowEditAfterSubmit !== "boolean"
+          || typeof body.published !== "boolean") {
+          return json({ error: "allowResubmission, allowEditAfterSubmit and published must be booleans" }, 400, cors);
+        }
+        const now = new Date().toISOString();
+        await env.DB.prepare(`
+          INSERT INTO writing_questions (
+            id, teacher_id, local_question_id, lesson_id, page_id, lesson_name, page_title,
+            prompt, instructions, response_type, min_words, max_words, model_answer,
+            rubric_json, required_elements_json, max_attempts, allow_resubmission,
+            allow_edit_after_submit, is_published, is_active, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+          ON CONFLICT(teacher_id, local_question_id) DO UPDATE SET
+            lesson_id = excluded.lesson_id,
+            page_id = excluded.page_id,
+            lesson_name = excluded.lesson_name,
+            page_title = excluded.page_title,
+            prompt = excluded.prompt,
+            instructions = excluded.instructions,
+            response_type = excluded.response_type,
+            min_words = excluded.min_words,
+            max_words = excluded.max_words,
+            model_answer = excluded.model_answer,
+            rubric_json = excluded.rubric_json,
+            required_elements_json = excluded.required_elements_json,
+            max_attempts = excluded.max_attempts,
+            allow_resubmission = excluded.allow_resubmission,
+            allow_edit_after_submit = excluded.allow_edit_after_submit,
+            is_published = excluded.is_published,
+            is_active = 1,
+            updated_at = excluded.updated_at
+        `).bind(
+          randomId("writing-question-"), session.user_id, localQuestionId, lessonId, pageId,
+          lessonName, pageTitle || null, prompt, instructions, responseType, minWords, maxWords,
+          modelAnswer, JSON.stringify(rubric.items), JSON.stringify(requiredElements.items),
+          maxAttempts, body.allowResubmission ? 1 : 0, body.allowEditAfterSubmit ? 1 : 0,
+          body.published ? 1 : 0, now, now,
+        ).run();
+        const row = await env.DB.prepare(
+          "SELECT * FROM writing_questions WHERE teacher_id = ? AND local_question_id = ?",
+        ).bind(session.user_id, localQuestionId).first();
+        return json({ question: serializeWritingQuestion(row, true) }, 200, cors);
+      }
+
+      const writingQuestionRoute = url.pathname.match(/^\/api\/writing-questions\/([^/]+)(?:\/(submissions))?$/);
+      if (writingQuestionRoute) {
+        const session = await getSession(env, request);
+        if (!session) return json({ error: "Authentication required" }, 401, cors);
+        const questionId = decodeURIComponent(writingQuestionRoute[1]);
+        const isSubmissionsRoute = writingQuestionRoute[2] === "submissions";
+        if (isSubmissionsRoute && request.method === "GET") {
+          if (session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+          const question = await env.DB.prepare(
+            "SELECT id FROM writing_questions WHERE id = ? AND teacher_id = ?",
+          ).bind(questionId, session.user_id).first();
+          if (!question) return json({ error: "Writing question not found" }, 404, cors);
+          const { page, limit, offset } = parsePagination(url, 100);
+          const rows = await env.DB.prepare(`
+            SELECT ws.id, ws.student_id, st.name AS student_name, ws.attempt_number,
+                   ws.response_text, ws.word_count, ws.status, ws.score, ws.feedback,
+                   ws.submitted_at, ws.graded_at
+            FROM writing_submissions ws
+            JOIN students st ON st.id = ws.student_id
+            WHERE ws.question_id = ?
+            ORDER BY ws.submitted_at DESC LIMIT ? OFFSET ?
+          `).bind(questionId, limit, offset).all();
+          const count = await env.DB.prepare(
+            "SELECT COUNT(*) AS count FROM writing_submissions WHERE question_id = ?",
+          ).bind(questionId).first();
+          return json({
+            submissions: rows.results || [],
+            pagination: paginationMeta(count?.count, page, limit),
+          }, 200, cors);
+        }
+        if (isSubmissionsRoute) {
+          if (request.method !== "POST" || session.role !== "student") {
+            return json({ error: "Student authentication required" }, 403, cors);
+          }
+          const question = await env.DB.prepare(`
+            SELECT id, teacher_id, max_attempts, min_words, max_words,
+                   allow_resubmission, allow_edit_after_submit
+            FROM writing_questions
+            WHERE id = ? AND teacher_id = ? AND is_active = 1 AND is_published = 1
+          `).bind(questionId, session.teacher_id).first();
+          if (!question) return json({ error: "Writing question not found" }, 404, cors);
+          const body = await readJson(request);
+          const responseText = typeof body.response === "string" ? body.response.trim() : "";
+          const clientSubmissionId = String(body.clientSubmissionId || "").trim();
+          if (!responseText || responseText.length > 20000) {
+            return json({ error: "Response must contain 1 to 20000 characters" }, 400, cors);
+          }
+          if (!clientSubmissionId || clientSubmissionId.length > 128 || !/^[A-Za-z0-9._:-]+$/.test(clientSubmissionId)) {
+            return json({ error: "A valid clientSubmissionId is required" }, 400, cors);
+          }
+          const wordCount = countWritingWords(responseText);
+          if (wordCount < question.min_words || wordCount > question.max_words) {
+            return json({
+              error: `Response must contain between ${question.min_words} and ${question.max_words} words`,
+            }, 400, cors);
+          }
+          const replay = await env.DB.prepare(`
+            SELECT id, attempt_number, status FROM writing_submissions
+            WHERE question_id = ? AND student_id = ? AND client_submission_id = ?
+          `).bind(questionId, session.user_id, clientSubmissionId).first();
+          if (replay) {
+            return json({
+              ok: true,
+              idempotentReplay: true,
+              submissionId: replay.id,
+              attemptNumber: Number(replay.attempt_number),
+              status: replay.status,
+            }, 200, cors);
+          }
+          const latest = await env.DB.prepare(`
+            SELECT id, attempt_number, status FROM writing_submissions
+            WHERE question_id = ? AND student_id = ?
+            ORDER BY attempt_number DESC LIMIT 1
+          `).bind(questionId, session.user_id).first();
+          const timestamp = new Date().toISOString();
+          const mode = body.mode === "edit" ? "edit" : "new";
+          if (mode === "edit") {
+            if (!question.allow_edit_after_submit || !latest || latest.status !== "submitted") {
+              return json({ error: "This response can no longer be edited" }, 409, cors);
+            }
+            await env.DB.prepare(`
+              UPDATE writing_submissions
+              SET response_text = ?, word_count = ?, client_submission_id = ?,
+                  submitted_at = ?, updated_at = ?
+              WHERE id = ? AND student_id = ? AND status = 'submitted'
+            `).bind(
+              responseText, wordCount, clientSubmissionId, timestamp, timestamp,
+              latest.id, session.user_id,
+            ).run();
+            return json({
+              ok: true,
+              submissionId: latest.id,
+              attemptNumber: Number(latest.attempt_number),
+              status: "submitted",
+              edited: true,
+            }, 200, cors);
+          }
+          const total = await env.DB.prepare(
+            "SELECT COUNT(*) AS count FROM writing_submissions WHERE question_id = ? AND student_id = ?",
+          ).bind(questionId, session.user_id).first();
+          const attemptsUsed = Number(total?.count || 0);
+          if (attemptsUsed >= question.max_attempts || (attemptsUsed > 0 && !question.allow_resubmission)) {
+            return json({ error: "No writing submission attempts remain" }, 409, cors);
+          }
+          const submissionId = randomId("writing-submission-");
+          const attemptNumber = attemptsUsed + 1;
+          await env.DB.batch([
+            env.DB.prepare(`
+              INSERT INTO writing_submissions (
+                id, question_id, student_id, attempt_number, response_text, word_count,
+                status, client_submission_id, submitted_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, 'submitted', ?, ?, ?)
+            `).bind(
+              submissionId, questionId, session.user_id, attemptNumber, responseText,
+              wordCount, clientSubmissionId, timestamp, timestamp,
+            ),
+            env.DB.prepare(`
+              INSERT INTO notifications (id, recipient_role, recipient_id, text)
+              VALUES (?, 'teacher', ?, ?)
+            `).bind(randomId("notice-"), question.teacher_id, "وصل تسليم جديد لسؤال كتابي."),
+          ]);
+          return json({
+            ok: true,
+            submissionId,
+            attemptNumber,
+            status: "submitted",
+          }, 201, cors);
+        }
+        if (request.method === "GET") {
+          const row = session.role === "teacher"
+            ? await env.DB.prepare(`
+                SELECT q.*,
+                       (SELECT COUNT(*) FROM writing_submissions ws WHERE ws.question_id = q.id) AS response_count
+                FROM writing_questions q WHERE q.id = ? AND q.teacher_id = ?
+              `).bind(questionId, session.user_id).first()
+            : await env.DB.prepare(`
+                SELECT q.*, (
+                  SELECT COUNT(*) FROM writing_submissions ws
+                  WHERE ws.question_id = q.id AND ws.student_id = ?
+                ) AS attempt_count
+                FROM writing_questions q
+                JOIN teachers t ON t.id = q.teacher_id AND t.active = 1
+                WHERE q.id = ? AND q.teacher_id = ? AND q.is_active = 1 AND q.is_published = 1
+              `).bind(session.user_id, questionId, session.teacher_id).first();
+          if (!row) return json({ error: "Writing question not found" }, 404, cors);
+          const question = serializeWritingQuestion(row, session.role === "teacher");
+          if (session.role === "student") {
+            const submissions = await env.DB.prepare(`
+              SELECT id, attempt_number, response_text, word_count, status, score, feedback,
+                     submitted_at, graded_at
+              FROM writing_submissions
+              WHERE question_id = ? AND student_id = ?
+              ORDER BY attempt_number DESC
+            `).bind(questionId, session.user_id).all();
+            question.submissions = submissions.results || [];
+          }
+          return json({ question }, 200, cors);
+        }
+        if (request.method === "DELETE") {
+          if (session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+          const result = await env.DB.prepare(`
+            UPDATE writing_questions
+            SET is_active = 0, is_published = 0, updated_at = ?
+            WHERE id = ? AND teacher_id = ?
+          `).bind(new Date().toISOString(), questionId, session.user_id).run();
+          if (!Number(result.meta?.changes || 0)) return json({ error: "Writing question not found" }, 404, cors);
+          return json({ ok: true }, 200, cors);
+        }
+        return json({ error: "Method not allowed" }, 405, cors);
+      }
+
+      if (url.pathname.startsWith("/api/writing-submissions/") && url.pathname.endsWith("/grade") && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const submissionId = decodeURIComponent(url.pathname.slice("/api/writing-submissions/".length, -"/grade".length));
+        const body = await readJson(request);
+        const score = Number(body.score);
+        const feedback = String(body.feedback || "").trim();
+        if (!submissionId || !Number.isFinite(score) || score < 0 || score > 100 || feedback.length > 10000) {
+          return json({ error: "Score must be between 0 and 100 and feedback must be at most 10000 characters" }, 400, cors);
+        }
+        const submission = await env.DB.prepare(`
+          SELECT ws.id, ws.student_id, q.teacher_id
+          FROM writing_submissions ws
+          JOIN writing_questions q ON q.id = ws.question_id
+          WHERE ws.id = ? AND q.teacher_id = ?
+        `).bind(submissionId, session.user_id).first();
+        if (!submission) return json({ error: "Writing submission not found" }, 404, cors);
+        const timestamp = new Date().toISOString();
+        await env.DB.batch([
+          env.DB.prepare(`
+            UPDATE writing_submissions
+            SET status = 'graded', score = ?, feedback = ?, graded_at = ?, updated_at = ?
+            WHERE id = ?
+          `).bind(score, feedback, timestamp, timestamp, submissionId),
+          env.DB.prepare(`
+            INSERT INTO notifications (id, recipient_role, recipient_id, text)
+            VALUES (?, 'student', ?, ?)
+          `).bind(randomId("notice-"), submission.student_id, "تم تصحيح إجابتك الكتابية."),
+        ]);
+        return json({ ok: true }, 200, cors);
       }
 
       if (url.pathname.startsWith("/api/activities/") && request.method === "GET") {

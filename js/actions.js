@@ -199,14 +199,21 @@ function render() {
   }
   if (state.sessionActive && state.role === "student" && ["homework", "exams"].includes(state.page)) {
     const kind = state.page === "exams" ? "exam" : "homework";
-    Promise.all([cloudflareActivities(), cloudflareStudentSubmissions()])
-      .then(([activityResult, submissionResult]) => {
+    const writingQuestionsRequest = kind === "homework"
+      ? cloudflareWritingQuestions()
+      : Promise.resolve({ questions: [] });
+    Promise.all([cloudflareActivities(), cloudflareStudentSubmissions(), writingQuestionsRequest])
+      .then(([activityResult, submissionResult, writingResult]) => {
         const panel = $("#cloud-activities-page");
         if (panel) panel.innerHTML = `<div class="panel-header"><h2>${kind === "exam" ? "الاختبارات المنشورة" : "الواجبات المنشورة"}</h2></div>${renderCloudActivityCards(activityResult.activities || [], submissionResult.submissions || [], kind)}`;
+        const writingPanel = $("#cloud-writing-questions-page");
+        if (writingPanel) writingPanel.innerHTML = renderCloudWritingQuestions(writingResult.questions || []);
       })
       .catch((error) => {
         const panel = $("#cloud-activities-page");
         if (panel) panel.innerHTML = `<div class="empty-state">${escapeHTML(error.message || "تعذر تحميل الأنشطة.")}</div>`;
+        const writingPanel = $("#cloud-writing-questions-page");
+        if (writingPanel) writingPanel.innerHTML = `<div class="empty-state">${escapeHTML(error.message || "تعذر تحميل مهام الكتابة.")}</div>`;
       });
   }
   if (state.sessionActive && state.page === "reports") {
@@ -1814,59 +1821,38 @@ document.addEventListener("click", (event) => {
     case "toggle-page-writing-hint":
       toggleLessonPageWritingHint(target);
       break;
+    case "review-cloud-writing-responses":
+      reviewCloudWritingResponses(id);
+      break;
+    case "solve-cloud-writing-question":
+      solveCloudWritingQuestion(id, target.dataset.writingMode);
+      break;
+    case "grade-cloud-writing-response":
+      gradeCloudWritingResponse(id, target.dataset.questionId);
+      break;
     case "add-matching-form-card":
       addMatchingFormCard(target.dataset.side);
       break;
     case "remove-matching-form-card":
       removeMatchingFormCard(target);
       break;
-    case "matching-card": {
-      const question = target.closest(".page-matching-question");
-      if (!question || target.disabled || target.classList.contains("matched")) break;
-      const side = target.dataset.side;
-      const feedback = $(".page-matching-feedback", question);
-      if (side === "a") {
-        $$(".matching-card-a.is-selected", question).forEach((card) => card.classList.remove("is-selected"));
-        target.classList.add("is-selected");
-        question.dataset.selectedCardA = target.dataset.cardId;
-        if (feedback) feedback.textContent = "اختر البطاقة المناسبة من القسم B.";
-        break;
-      }
-      const selectedCardA = question.dataset.selectedCardA;
-      if (!selectedCardA) {
-        if (feedback) feedback.textContent = "اختر بطاقة من القسم A أولًا.";
-        break;
-      }
-      const selected = $$(".matching-card-a", question).find((card) => card.dataset.cardId === selectedCardA);
-      if (selected?.dataset.matchId === target.dataset.cardId) {
-        selected.classList.remove("is-selected");
-        selected.classList.add("matched");
-        target.classList.add("matched");
-        selected.disabled = true;
-        target.disabled = true;
-        question.dataset.selectedCardA = "";
-        const remaining = $$(".matching-card-a", question).filter((card) => !card.disabled).length;
-        if (feedback) feedback.textContent = remaining ? "إجابة صحيحة، تابع بقية البطاقات." : "أحسنت! أكملت سؤال المزاوجة.";
-      } else {
-        selected?.classList.remove("is-selected");
-        question.dataset.selectedCardA = "";
-        if (feedback) feedback.textContent = "هذه المطابقة غير صحيحة. حاول مرة أخرى.";
-      }
+    case "matching-card":
+      if (!target.disabled) selectMatchingCard(target);
       break;
-    }
-    case "shuffle-page-matching": {
-      const question = target.closest(".page-matching-question");
-      const list = $(".matching-card-list[data-side='b']", question);
-      if (!list) break;
-      const cards = $$(".matching-card", list);
-      for (let index = cards.length - 1; index > 0; index -= 1) {
-        const randomIndex = Math.floor(Math.random() * (index + 1));
-        [cards[index], cards[randomIndex]] = [cards[randomIndex], cards[index]];
-      }
-      if (cards.length > 1 && cards.every((card, index) => card === $$(".matching-card", list)[index])) {
-        cards.push(cards.shift());
-      }
-      cards.forEach((card) => list.append(card));
+    case "submit-page-matching":
+      submitLessonPageMatching(target.dataset.pageId, target.dataset.questionId);
+      break;
+    case "retry-page-matching":
+      resetLessonPageMatching(target.closest(".page-matching-question"));
+      break;
+    case "shuffle-page-matching":
+      shuffleLessonMatchingAttempt(target.dataset.pageId, target.dataset.questionId);
+      break;
+    case "play-matching-card-audio": {
+      const audio = $("audio", target.closest(".matching-card-row"));
+      if (!audio) break;
+      if (audio.paused) audio.play().catch((error) => notify(`تعذر تشغيل الصوت: ${error.message || "تحقق من مصدر الصوت."}`));
+      else audio.pause();
       break;
     }
     case "trigger-editor-image":

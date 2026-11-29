@@ -283,7 +283,7 @@ function renderTasks(kind) {
     return `<section class="section-block"><h2 class="section-title">${label}<small>${group.length}</small></h2><div class="card-list">${group.map((item) => renderTaskCard(item, kind, false)).join("") || `<div class="empty-state">لا توجد عناصر في هذا القسم.</div>`}</div></section>`;
   }).join("");
   const cloudActivityPanel = cloudStudent
-    ? `<section class="panel" id="cloud-activities-page"><div class="empty-state">جارٍ تحميل ${isExam ? "اختباراتك" : "واجباتك"}…</div></section>`
+    ? `<section class="panel" id="cloud-activities-page"><div class="empty-state">جارٍ تحميل ${isExam ? "اختباراتك" : "واجباتك"}…</div></section>${isExam ? "" : `<section class="panel" id="cloud-writing-questions-page"><div class="empty-state">جارٍ تحميل مهام الكتابة…</div></section>`}`
     : sections;
   return `${demoNote()}${pageHeading(title, `تابع ${isExam ? "اختباراتك" : "واجباتك"} ومواعيدها ومحاولاتك.`)}${cloudActivityPanel}`;
 }

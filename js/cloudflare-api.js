@@ -340,6 +340,46 @@ async function cloudflareCreateQuestion(question) {
   return itqanApi("/api/questions", { method: "POST", body: JSON.stringify(question) });
 }
 
+async function cloudflareWritingQuestions() {
+  return itqanApi("/api/writing-questions", { method: "GET" });
+}
+
+async function cloudflareSaveWritingQuestion(question) {
+  return itqanApi("/api/writing-questions", {
+    method: "POST",
+    body: JSON.stringify(question),
+  });
+}
+
+async function cloudflareDeleteWritingQuestion(questionId) {
+  return itqanApi(`/api/writing-questions/${encodeURIComponent(questionId)}`, {
+    method: "DELETE",
+    body: "{}",
+  });
+}
+
+async function cloudflareWritingQuestion(questionId) {
+  return itqanApi(`/api/writing-questions/${encodeURIComponent(questionId)}`, { method: "GET" });
+}
+
+async function cloudflareWritingQuestionSubmissions(questionId) {
+  return itqanApi(`/api/writing-questions/${encodeURIComponent(questionId)}/submissions`, { method: "GET" });
+}
+
+async function cloudflareSubmitWritingResponse(questionId, response, mode, clientSubmissionId) {
+  return itqanApi(`/api/writing-questions/${encodeURIComponent(questionId)}/submissions`, {
+    method: "POST",
+    body: JSON.stringify({ response, mode, clientSubmissionId }),
+  });
+}
+
+async function cloudflareGradeWritingSubmission(submissionId, score, feedback) {
+  return itqanApi(`/api/writing-submissions/${encodeURIComponent(submissionId)}/grade`, {
+    method: "POST",
+    body: JSON.stringify({ score, feedback }),
+  });
+}
+
 async function cloudflareActivitySubmissions(activityId) {
   return itqanApi(`/api/submissions?activityId=${encodeURIComponent(activityId)}`, { method: "GET" });
 }

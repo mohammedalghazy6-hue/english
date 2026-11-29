@@ -638,6 +638,138 @@ test("local Worker integration QA", { timeout: 180_000 }, async (t) => {
     assert.equal(retryAfterLostResponse.data.submissionId, savedDraft.data.submissionId);
   });
 
+  await t.test("cloud writing questions, word limits, attempts, privacy, and teacher grading", async () => {
+    const savedQuestion = await api("/api/writing-questions", {
+      method: "POST",
+      cookie: teacherCookie,
+      body: {
+        localQuestionId: "local-writing-question-1",
+        lessonId: "local-lesson-1",
+        pageId: "local-page-1",
+        lessonName: "Writing lesson",
+        pageTitle: "Essay page",
+        prompt: "Write about your favorite book",
+        instructions: "Use complete sentences.",
+        responseType: "essay",
+        minWords: 2,
+        maxWords: 10,
+        modelAnswer: "This model answer is private to the teacher.",
+        rubric: ["Clear ideas", "Correct grammar"],
+        requiredElements: ["book title"],
+        maxAttempts: 2,
+        allowResubmission: true,
+        allowEditAfterSubmit: true,
+        published: true,
+      },
+    });
+    assert.equal(savedQuestion.response.status, 200);
+    const writingQuestionId = savedQuestion.data.question.id;
+
+    const studentQuestions = await api("/api/writing-questions", { cookie: aliceCookie });
+    const visibleQuestion = studentQuestions.data.questions.find((item) => item.id === writingQuestionId);
+    assert.ok(visibleQuestion);
+    assert.deepEqual(visibleQuestion.rubric, ["Clear ideas", "Correct grammar"]);
+    assert.equal(Object.hasOwn(visibleQuestion, "modelAnswer"), false);
+
+    const invalidLength = await api(`/api/writing-questions/${encodeURIComponent(writingQuestionId)}/submissions`, {
+      method: "POST",
+      cookie: aliceCookie,
+      body: {
+        response: "too",
+        mode: "new",
+        clientSubmissionId: `writing-${randomUUID()}`,
+      },
+    });
+    assert.equal(invalidLength.response.status, 400);
+
+    const firstClientId = `writing-${randomUUID()}`;
+    const firstResponse = await api(`/api/writing-questions/${encodeURIComponent(writingQuestionId)}/submissions`, {
+      method: "POST",
+      cookie: aliceCookie,
+      body: {
+        response: "My favorite book is The Hobbit.",
+        mode: "new",
+        clientSubmissionId: firstClientId,
+      },
+    });
+    assert.equal(firstResponse.response.status, 201);
+    assert.equal(firstResponse.data.attemptNumber, 1);
+    const replay = await api(`/api/writing-questions/${encodeURIComponent(writingQuestionId)}/submissions`, {
+      method: "POST",
+      cookie: aliceCookie,
+      body: {
+        response: "My favorite book is The Hobbit.",
+        mode: "new",
+        clientSubmissionId: firstClientId,
+      },
+    });
+    assert.equal(replay.data.idempotentReplay, true);
+    assert.equal(replay.data.submissionId, firstResponse.data.submissionId);
+
+    const edited = await api(`/api/writing-questions/${encodeURIComponent(writingQuestionId)}/submissions`, {
+      method: "POST",
+      cookie: aliceCookie,
+      body: {
+        response: "My favorite book is The Hobbit, a wonderful story.",
+        mode: "edit",
+        clientSubmissionId: `writing-${randomUUID()}`,
+      },
+    });
+    assert.equal(edited.response.status, 200);
+    assert.equal(edited.data.submissionId, firstResponse.data.submissionId);
+    assert.equal(edited.data.attemptNumber, 1);
+
+    const teacherQuestion = await api(`/api/writing-questions/${encodeURIComponent(writingQuestionId)}`, { cookie: teacherCookie });
+    assert.equal(teacherQuestion.data.question.modelAnswer, "This model answer is private to the teacher.");
+    const responses = await api(`/api/writing-questions/${encodeURIComponent(writingQuestionId)}/submissions`, { cookie: teacherCookie });
+    assert.equal(responses.data.submissions.length, 1);
+    assert.equal(responses.data.submissions[0].response_text, "My favorite book is The Hobbit, a wonderful story.");
+
+    const studentView = await api(`/api/writing-questions/${encodeURIComponent(writingQuestionId)}`, { cookie: aliceCookie });
+    assert.equal(Object.hasOwn(studentView.data.question, "modelAnswer"), false);
+    assert.equal(studentView.data.question.submissions[0].response_text, "My favorite book is The Hobbit, a wonderful story.");
+
+    const graded = await api(`/api/writing-submissions/${encodeURIComponent(firstResponse.data.submissionId)}/grade`, {
+      method: "POST",
+      cookie: teacherCookie,
+      body: { score: 88.5, feedback: "Clear ideas; check punctuation." },
+    });
+    assert.equal(graded.response.status, 200);
+    const afterGrade = await api(`/api/writing-questions/${encodeURIComponent(writingQuestionId)}`, { cookie: aliceCookie });
+    assert.equal(afterGrade.data.question.submissions[0].score, 88.5);
+    assert.equal(afterGrade.data.question.submissions[0].feedback, "Clear ideas; check punctuation.");
+
+    const secondAttempt = await api(`/api/writing-questions/${encodeURIComponent(writingQuestionId)}/submissions`, {
+      method: "POST",
+      cookie: aliceCookie,
+      body: {
+        response: "Another answer with enough words for this writing task.",
+        mode: "new",
+        clientSubmissionId: `writing-${randomUUID()}`,
+      },
+    });
+    assert.equal(secondAttempt.response.status, 201);
+    assert.equal(secondAttempt.data.attemptNumber, 2);
+
+    const thirdAttempt = await api(`/api/writing-questions/${encodeURIComponent(writingQuestionId)}/submissions`, {
+      method: "POST",
+      cookie: aliceCookie,
+      body: {
+        response: "One more answer with enough words for a third submission.",
+        mode: "new",
+        clientSubmissionId: `writing-${randomUUID()}`,
+      },
+    });
+    assert.equal(thirdAttempt.response.status, 409);
+
+    const studentGradeMutation = await api(`/api/writing-submissions/${encodeURIComponent(secondAttempt.data.submissionId)}/grade`, {
+      method: "POST",
+      cookie: aliceCookie,
+      body: { score: 100, feedback: "" },
+    });
+    assert.equal(studentGradeMutation.response.status, 403);
+  });
+
   await t.test("student code, upload validation, and session revocation", async () => {
     const badCode = await api("/api/auth/student/login", {
       method: "POST",
