@@ -1,0 +1,23 @@
+.event-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.event-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 17px; background: white; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 4px 16px #163c2f08; }
+.event-card-inactive { background: #f8f9fa; }
+.event-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 9px; }
+.event-icon { display: grid; width: 42px; height: 42px; flex: none; place-items: center; background: var(--blue-pale); border-radius: 12px; font-size: 22px; }
+.event-card .badge { align-self: flex-start; }
+.event-badge-active { color: #236449; background: #e7f4ed; }
+.event-badge-inactive { color: #77534e; background: #f4e9e7; }
+.event-card h2 { margin: 0; color: var(--ink); font-size: 15px; }
+.event-card > p { flex: 1; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.8; }
+.event-card-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.event-edit { border-top: 1px solid #e8edf2; padding-top: 10px; }
+.event-edit > summary { color: var(--blue-dark); cursor: pointer; font-size: 11px; font-weight: 700; }
+.event-edit form { display: grid; gap: 9px; padding-top: 10px; }
+.event-edit .field { display: grid; gap: 5px; margin: 0; color: var(--muted); font-size: 11px; }
+.event-edit input, .event-edit textarea { width: 100%; padding: 9px 10px; color: var(--ink); background: #fbfcfd; border: 1px solid #dfe6ed; border-radius: 8px; font: inherit; font-size: 12px; }
+.standalone-event-page { width: min(900px, 100%); min-height: 100vh; margin: 0 auto; padding: 7vh 20px; }
+.standalone-event { display: grid; gap: 14px; }
+.standalone-event h1 { margin: 0; }
+.standalone-event > p { margin: 0; color: var(--muted); line-height: 1.8; }
+.event-activity { padding: 16px; background: #f7f9fb; border: 1px solid #e8edf2; border-radius: 10px; }
+.event-activity h2 { margin: 0 0 6px; font-size: 14px; }
+.event-activity p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.8; }

@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="styles.css">
   </head>
   <body>
+    <a class="skip-link" href="#page-content">انتقل إلى المحتوى الرئيسي</a>
     <div class="app-shell">
       <aside class="sidebar" id="sidebar" aria-label="القائمة الجانبية">
         <div class="sidebar-brand">
@@ -17,7 +18,7 @@
           <button class="icon-button sidebar-close" id="sidebar-close" aria-label="إغلاق القائمة"></button>
         </div>
         <div class="role-switcher" id="role-switcher"></div>
-        <nav class="nav-list" id="navigation"></nav>
+        <nav class="nav-list" id="navigation" aria-label="القائمة الرئيسية"></nav>
         <div class="sidebar-bottom">
           <div class="sidebar-quote">بالعلم نرتقي، وبالإتقان نتميّز.</div>
           <button class="nav-link" data-action="logout"><span class="nav-icon" id="logout-icon"></span><span id="logout-label">تسجيل الخروج</span></button>
@@ -28,11 +29,11 @@
       <div class="main-column">
         <header class="topbar">
           <div class="topbar-start">
-            <button class="icon-button menu-button" id="menu-button" aria-label="فتح القائمة الجانبية"></button>
+            <button class="icon-button menu-button" id="menu-button" aria-label="فتح القائمة الجانبية" aria-controls="sidebar" aria-expanded="false"></button>
             <div class="breadcrumb"><span>منصة إتقان</span><b>/</b><strong id="page-title">الرئيسية</strong></div>
           </div>
           <div class="topbar-actions">
-            <button class="icon-button notification-button" id="notification-button" aria-label="الإشعارات" aria-expanded="false">
+            <button class="icon-button notification-button" id="notification-button" aria-label="الإشعارات" aria-controls="notification-panel" aria-expanded="false">
               <span class="notification-icon"></span><i class="notification-dot" id="notification-dot"></i>
             </button>
             <button class="user-chip" data-page="profile" aria-label="الانتقال إلى الملف الشخصي">
@@ -42,13 +43,15 @@
           </div>
           <section class="notification-panel" id="notification-panel" aria-label="لوحة الإشعارات" hidden></section>
         </header>
-        <main class="page-content" id="page-content" tabindex="-1"></main>
+        <main class="page-content" id="page-content" tabindex="-1" aria-label="المحتوى الرئيسي"></main>
         <footer class="footer"><span>© منصة إتقان</span><span>رحلتك نحو التميّز تبدأ بخطوة</span></footer>
       </div>
     </div>
     <div id="modal-root"></div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script src="js/config.js" defer></script>
+    <script src="js/offline-drafts.js" defer></script>
+    <script src="js/cloudflare-api.js" defer></script>
     <script src="js/state.js" defer></script>
     <script src="js/events-page.js" defer></script>
     <script src="js/lesson-editor.js" defer></script>

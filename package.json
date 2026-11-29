@@ -1,0 +1,19 @@
+{
+  "name": "itqan-platform",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "check": "node scripts/check-project.js",
+    "test:integration": "node --test tests/integration.test.js tests/offline-drafts.test.js",
+    "benchmark:performance": "node scripts/benchmark-performance.js",
+    "verify:production": "node scripts/verify-production.js",
+    "auth:reset-teacher": "node scripts/reset-teacher-password.js",
+    "d1:migrate:local": "wrangler d1 migrations apply itqan_db --local",
+    "d1:migrate": "wrangler d1 migrations apply itqan_db --remote"
+  },
+  "devDependencies": {
+    "wrangler": "^4.50.0"
+  }
+}

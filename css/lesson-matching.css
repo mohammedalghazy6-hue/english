@@ -1,0 +1,45 @@
+.editor-matching { display: grid; gap: 12px; padding: 14px; background: #f7f9fb; border: 1px solid #e8edf2; border-radius: 10px; }
+.editor-matching-heading, .matching-form-side-heading, .matching-form-card-heading, .page-matching-side-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.editor-matching-heading { align-items: flex-start; }
+.editor-matching-heading h3, .matching-form-side-heading h3 { margin: 0; color: var(--ink); font-size: 13px; }
+.editor-matching-heading p { margin: 5px 0 0; color: var(--muted); font-size: 10px; line-height: 1.7; }
+.editor-matching-list { display: grid; gap: 8px; }
+.editor-matching-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px; background: #fff; border: 1px solid #e7edf2; border-radius: 9px; }
+.editor-matching-item > div:first-child { display: grid; gap: 4px; min-width: 0; }
+.editor-matching-item strong { color: #34443f; font-size: 11px; }
+.editor-matching-item span { color: var(--muted); font-size: 10px; }
+.matching-form-sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
+.matching-form-side { display: grid; align-content: start; gap: 10px; min-width: 0; padding: 12px; background: #f7f9fb; border: 1px solid #e4eaf0; border-radius: 10px; }
+.matching-form-cards { display: grid; gap: 10px; }
+.matching-form-card { display: grid; gap: 9px; min-width: 0; padding: 10px; background: white; border: 1px solid #e4eaf0; border-radius: 8px; }
+.matching-form-card-heading strong { color: #34443f; font-size: 11px; }
+.matching-form-card .field { min-width: 0; }
+.matching-form-image-preview { display: block; max-width: 100%; max-height: 110px; margin-top: 6px; object-fit: contain; border-radius: 6px; }
+.lesson-page-matching { display: grid; gap: 12px; margin: 14px 18px 22px; padding-top: 14px; border-top: 1px solid #e4e9ee; }
+.lesson-page-matching > h2 { margin: 0; color: #173c64; font-size: 16px; }
+.page-matching-question { display: grid; gap: 10px; padding: 14px; background: #f7f9fb; border: 1px solid #e4eaf0; border-radius: 11px; }
+.page-matching-question > h3 { margin: 0; color: #29475f; font-size: 14px; }
+.page-matching-instructions { margin: 0; color: #637789; font-size: 11px; }
+.page-matching-sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.page-matching-side { display: grid; align-content: start; gap: 9px; min-width: 0; }
+.page-matching-side h4 { margin: 0; color: #40586c; font-size: 12px; }
+.matching-card-list { display: grid; gap: 8px; min-width: 0; }
+.matching-card { display: flex; align-items: center; gap: 9px; min-height: 48px; padding: 9px; color: #304558; background: #fff; border: 1px solid #dfe7ed; border-radius: 8px; text-align: start; cursor: pointer; }
+.matching-card:hover:not(:disabled), .matching-card.is-selected { border-color: #3b82c4; box-shadow: 0 0 0 2px #dcecf9; }
+.matching-card:focus-visible { outline: 2px solid #3b82c4; outline-offset: 2px; }
+.matching-card img { width: 42px; height: 42px; flex: 0 0 42px; object-fit: contain; border-radius: 5px; }
+.matching-card span { font-size: 11px; font-weight: 650; line-height: 1.6; overflow-wrap: anywhere; }
+.matching-card.matched { color: #235a41; background: #e9f7ef; border-color: #75b990; cursor: default; }
+.matching-card:disabled { opacity: 1; }
+.page-matching-feedback { min-height: 1.5em; margin: 0; color: #506577; font-size: 11px; }
+
+@media (max-width: 700px) {
+  .matching-form-sections, .page-matching-sections { grid-template-columns: 1fr; }
+  .editor-matching-heading, .editor-matching-item { align-items: stretch; flex-direction: column; }
+}
+
+@media print {
+  .page-matching-question { break-inside: avoid; }
+  .page-matching-question .button { display: none; }
+  .matching-card { cursor: default; }
+}

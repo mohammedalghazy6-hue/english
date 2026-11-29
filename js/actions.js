@@ -1,0 +1,1982 @@
+function renderCloudActivityCards(activities, submissions, kind = "") {
+  const filtered = activities.filter((activity) => !kind || (kind === "homework" ? activity.kind !== "exam" : activity.kind === "exam"));
+  if (!filtered.length) return `<div class="empty-state">لا توجد ${kind === "exam" ? "اختبارات" : kind === "homework" ? "واجبات" : "أنشطة"} منشورة لك حاليًا.</div>`;
+  return `<div class="activity-list">${filtered.map((activity) => {
+    const records = submissions.filter((submission) => submission.activity_id === activity.id);
+    const draft = records.find((submission) => submission.status === "draft");
+    const completed = records.filter((submission) => submission.status !== "draft");
+    const latest = completed[0];
+    const attemptsLeft = Math.max(0, Number(activity.max_attempts || 1) - completed.length);
+    const expired = activity.due_at && Date.parse(activity.due_at) < Date.now() && !activity.allow_late;
+    const status = draft
+      ? ["مسودة محفوظة", "upcoming"]
+      : latest?.score !== null && latest?.score !== undefined
+        ? [`تم التصحيح · ${latest.score} / ${latest.max_score}`, "done"]
+        : latest?.status === "graded"
+          ? ["تم التصحيح", "done"]
+        : latest
+          ? ["تم التسليم · بانتظار التصحيح", "open"]
+          : expired
+            ? ["انتهى موعد التسليم", "closed"]
+            : ["لم يبدأ الحل", "upcoming"];
+    const canOpen = !expired && (Boolean(draft) || attemptsLeft > 0);
+    const buttonLabel = draft ? "متابعة المسودة" : latest ? "محاولة أخرى" : "ابدأ الحل";
+    return `<article class="activity-item"><span class="activity-mark">${iconSvg(activity.kind === "exam" ? "quiz" : "check", 16)}</span><div style="flex:1"><strong>${escapeHTML(activity.name)}</strong><p>${activity.kind === "exam" ? "اختبار" : "واجب"} · <span class="status ${status[1]}">${status[0]}</span></p>${activity.due_at ? `<small>موعد التسليم: ${escapeHTML(new Date(activity.due_at).toLocaleString("ar-SA"))}</small>` : ""}${latest ? `<small>المحاولة ${latest.attempt_number} · ${escapeHTML(latest.submitted_at || "")}</small>` : ""}</div>${canOpen ? `<button class="button small" data-action="solve-cloud-activity" data-id="${escapeHTML(activity.id)}">${buttonLabel}</button>` : `<span class="status closed">${attemptsLeft === 0 ? "اكتملت المحاولات" : "مغلق"}</span>`}</article>`;
+  }).join("")}</div>`;
+}
+
+function renderCloudLessonCards(lessons) {
+  if (!lessons.length) return `<div class="empty-state">لا توجد دروس منشورة لفصولك حاليًا.</div>`;
+  return `<div class="activity-list">${lessons.map((lesson) => {
+    const progress = Math.max(0, Math.min(100, Number(lesson.progress_percent || 0)));
+    const label = lesson.progress_status === "completed" ? "مكتمل" : progress > 0 ? `${progress}% مكتمل` : "لم يبدأ";
+    return `<div class="activity-item"><span class="activity-mark">${iconSvg("book", 16)}</span><div style="flex:1"><strong>${escapeHTML(lesson.name)}</strong><p>${escapeHTML(lesson.description || "درس متاح")} · ${label}</p><progress value="${progress}" max="100" aria-label="تقدم درس ${escapeHTML(lesson.name)}"></progress></div><button class="button small" data-action="view-cloud-lesson" data-id="${escapeHTML(lesson.id)}">فتح الدرس</button></div>`;
+  }).join("")}</div>`;
+}
+
+function renderCloudCourseCatalog(courses, lessons, isTeacher) {
+  if (isTeacher) {
+    return `<div class="panel-header"><div><h2>الوحدات التعليمية</h2><p>يمكن تعديل ترتيب كل وحدة من إعدادات إدارة المحتوى.</p></div><button class="button small" data-page="settings">إدارة المحتوى</button></div>
+      ${courses.length
+        ? `<div class="student-list">${courses.map((course) => `<div class="student-row"><div><strong>${escapeHTML(course.name)}</strong><span>${escapeHTML(course.status)} · ترتيب ${Number(course.sort_order || 0)}${course.description ? ` · ${escapeHTML(course.description)}` : ""}</span></div><button class="button small secondary" data-action="edit-cloud-course" data-id="${escapeHTML(course.id)}">تعديل الوحدة</button></div>`).join("")}</div>`
+        : `<div class="empty-state">لم تُنشأ وحدات بعد.</div>`}`;
+  }
+  const courseIds = new Set(courses.map((course) => course.id));
+  const catalog = courses.map((course) => {
+    const courseLessons = lessons.filter((lesson) => lesson.course_id === course.id);
+    return `<section class="section-block"><div class="panel-header"><div><h2>${escapeHTML(course.name)}</h2>${course.description ? `<p>${escapeHTML(course.description)}</p>` : ""}</div></div>${renderCloudLessonCards(courseLessons)}</section>`;
+  }).join("");
+  const ungroupedLessons = lessons.filter((lesson) => !lesson.course_id || !courseIds.has(lesson.course_id));
+  return `${catalog}${ungroupedLessons.length
+    ? `<section class="section-block"><div class="panel-header"><h2>دروس أخرى</h2></div>${renderCloudLessonCards(ungroupedLessons)}</section>`
+    : ""}${catalog || ungroupedLessons.length
+      ? ""
+      : `<div class="empty-state">لا توجد دورات أو دروس منشورة متاحة حاليًا.</div>`}`;
+}
+
+function renderCloudLessonBlocks(blocks) {
+  const vocabulary = blocks.filter((block) => block.type === "vocabulary");
+  const flashcards = blocks.filter((block) => block.type === "flashcard");
+  const words = vocabulary.length
+    ? `<section><h2>المفردات</h2><div class="activity-list">${vocabulary.map((item) =>
+      `<div class="activity-item"><div style="flex:1"><strong lang="en">${escapeHTML(item.word)}</strong><p>${escapeHTML(item.translation)}</p></div><button class="button small secondary" data-action="speak-cloud-word" data-word="${escapeHTML(item.word)}" aria-label="نطق ${escapeHTML(item.word)}">استمع</button></div>`).join("")}</div></section>`
+    : "";
+  const cards = flashcards.length
+    ? `<section><h2>بطاقات تعليمية</h2><div class="activity-list">${flashcards.map((item) =>
+      `<details class="panel cloud-flashcard"><summary lang="en" dir="ltr">${escapeHTML(item.front)}</summary><p>${escapeHTML(item.back)}</p></details>`).join("")}</div></section>`
+    : "";
+  return words + cards;
+}
+
+function cloudVideoEmbedUrl(value) {
+  try {
+    const url = new URL(value);
+    if (!["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"].includes(url.hostname)) return "";
+    const id = url.hostname === "youtu.be"
+      ? url.pathname.slice(1)
+      : url.pathname === "/watch" ? url.searchParams.get("v") : url.pathname.split("/").pop();
+    return /^[A-Za-z0-9_-]{11}$/.test(id || "")
+      ? `https://www.youtube-nocookie.com/embed/${id}`
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+function render() {
+  if (state.sessionActive) {
+    $("#sidebar").hidden = false;
+    $(".main-column").style.width = "";
+    $(".main-column").style.marginRight = "";
+  }
+  renderShell();
+  renderPage();
+  buildPinterestWidgets();
+  renderNotifications();
+  if (state.sessionActive && state.role === "teacher" && state.page === "home") {
+    cloudflareDashboard()
+      .then(({ dashboard }) => {
+        const panel = $("#cloud-dashboard-status");
+        if (!panel) return;
+        panel.innerHTML = `<div class="panel-header"><h2>حالة لوحة المعلم السحابية</h2></div>
+          <div class="stats-grid" style="padding:12px">
+            <article class="stat-card"><strong>${dashboard.students}</strong><span>الطلاب</span></article>
+            <article class="stat-card"><strong>${dashboard.classes}</strong><span>الفصول</span></article>
+            <article class="stat-card"><strong>${dashboard.lessons}</strong><span>الدروس</span></article>
+            <article class="stat-card"><strong>${dashboard.activities}</strong><span>الأنشطة</span></article>
+            <article class="stat-card"><strong>${dashboard.submissions}</strong><span>التسليمات</span></article>
+          </div>`;
+      })
+      .catch(() => {
+        const panel = $("#cloud-dashboard-status");
+        if (panel) panel.innerHTML = `<div class="panel-header"><h2>لوحة المعلم السحابية</h2></div><div class="empty-state">تعذر تحميل بيانات السحابة حاليًا.</div>`;
+      });
+  }
+  if (state.sessionActive && state.role === "student" && state.page === "home") {
+    Promise.all([
+      cloudflareLessons(),
+      cloudflareActivities(),
+      cloudflareClasses(),
+      cloudflareLessonProgress(),
+      cloudflareStudentSubmissions(),
+      cloudflareFeedback(),
+      cloudflareNotifications(),
+    ])
+      .then(([lessonResult, activityResult, classResult, progressResult, submissionResult, feedbackResult, notificationResult]) => {
+        const panel = $("#cloud-student-status");
+        if (!panel) return;
+        const { lessons } = lessonResult;
+        const { activities } = activityResult;
+        const submissions = submissionResult.submissions || [];
+        const classes = classResult.classes || [];
+        const progress = progressResult.progress || [];
+        const feedback = feedbackResult.feedback || [];
+        const stats = $$("[data-cloud-stat]");
+        if (stats[0]) stats[0].textContent = String(lessons.length);
+        if (stats[1]) stats[1].textContent = String(activities.filter((activity) => !activity.due_at || Date.parse(activity.due_at) >= Date.now() || activity.allow_late).length);
+        if (stats[2]) {
+          const average = progress.length
+            ? Math.round(progress.reduce((total, item) => total + Number(item.progress_percent || 0), 0) / progress.length)
+            : 0;
+          stats[2].textContent = `${average}%`;
+        }
+        if (stats[3]) stats[3].textContent = String((notificationResult.notifications || []).filter((item) => !item.read).length);
+        panel.innerHTML = `<div class="panel-header"><h2>مساحتي التعليمية</h2></div>
+          <section><h3>فصولي</h3>${classes.length
+            ? `<div class="activity-list">${classes.map((item) => `<div class="activity-item"><span class="activity-mark">${iconSvg("users", 16)}</span><div><strong>${escapeHTML(item.name)}</strong>${item.description ? `<p>${escapeHTML(item.description)}</p>` : ""}</div></div>`).join("")}</div>`
+            : `<div class="empty-state">لم تتم إضافتك إلى فصل بعد.</div>`}</section>
+          <section><div class="panel-header"><h3>دروسي وتقدمي</h3><button class="text-link" data-page="lessons">عرض الكل</button></div>${renderCloudLessonCards(lessons.slice(0, 5))}</section>
+          <section><div class="panel-header"><h3>واجباتي واختباراتي</h3><button class="text-link" data-page="homework">عرض الكل</button></div>${renderCloudActivityCards(activities.slice(0, 8), submissions)}</section>
+          <section><div class="panel-header"><h3>آخر إنجازاتي</h3><button class="text-link" data-page="reports">سجل الإنجاز</button></div>
+            ${submissions.some((item) => item.status !== "draft")
+              ? `<div class="activity-list">${submissions.filter((item) => item.status !== "draft").slice(0, 4).map((item) => `<div class="activity-item"><span class="activity-mark">${iconSvg(item.status === "graded" ? "check" : "clock", 16)}</span><div><strong>${escapeHTML(item.activity_name)}</strong><p>${item.status === "graded" ? (item.score !== null ? `تم التصحيح · ${item.score} / ${item.max_score}` : "تم التصحيح") : "تم التسليم · بانتظار التصحيح"}</p></div><button class="text-link" data-action="view-own-submission" data-id="${escapeHTML(item.id)}">التفاصيل</button></div>`).join("")}</div>`
+              : `<div class="empty-state">ستظهر هنا تسليماتك ودرجاتك المعتمدة.</div>`}
+          </section>
+          ${feedback.length ? `<section><div class="panel-header"><h3>ملاحظات المعلم</h3><button class="text-link" data-page="reports">عرض السجل</button></div><div class="activity-list">${feedback.slice(0, 3).map((item) => `<div class="activity-item"><div><strong>${escapeHTML(item.activity_name)}</strong><p>${escapeHTML(item.content)}</p></div></div>`).join("")}</div></section>` : ""}`;
+      })
+      .catch((error) => {
+        const panel = $("#cloud-student-status");
+        if (panel) panel.innerHTML = `<div class="panel-header"><h2>المحتوى السحابي</h2></div><div class="empty-state">${escapeHTML(error.message || "تعذر تحميل الدروس والأنشطة السحابية.")}</div>`;
+      });
+  }
+  if (state.sessionActive && state.role === "student" && state.page === "lessons") {
+    cloudflareLessons()
+      .then(({ lessons }) => {
+        const panel = $("#cloud-lessons-page");
+        if (panel) panel.innerHTML = renderCloudLessonCards(lessons || []);
+      })
+      .catch((error) => {
+        const panel = $("#cloud-lessons-page");
+        if (panel) panel.innerHTML = `<div class="empty-state">${escapeHTML(error.message || "تعذر تحميل الدروس.")}</div>`;
+      });
+  }
+  if (state.sessionActive && state.page === "courses") {
+    Promise.all([cloudflareCourses(), cloudflareLessons()])
+      .then(([courseResult, lessonResult]) => {
+        const panel = $("#cloud-course-catalog");
+        if (panel) panel.innerHTML = renderCloudCourseCatalog(
+          courseResult.courses || [],
+          lessonResult.lessons || [],
+          state.role === "teacher",
+        );
+      })
+      .catch((error) => {
+        const panel = $("#cloud-course-catalog");
+        if (panel) panel.innerHTML = `<div class="empty-state">${escapeHTML(error.message || "تعذر تحميل الدورات.")}</div>`;
+      });
+  }
+  if (state.sessionActive && state.role === "student" && ["homework", "exams"].includes(state.page)) {
+    const kind = state.page === "exams" ? "exam" : "homework";
+    Promise.all([cloudflareActivities(), cloudflareStudentSubmissions()])
+      .then(([activityResult, submissionResult]) => {
+        const panel = $("#cloud-activities-page");
+        if (panel) panel.innerHTML = `<div class="panel-header"><h2>${kind === "exam" ? "الاختبارات المنشورة" : "الواجبات المنشورة"}</h2></div>${renderCloudActivityCards(activityResult.activities || [], submissionResult.submissions || [], kind)}`;
+      })
+      .catch((error) => {
+        const panel = $("#cloud-activities-page");
+        if (panel) panel.innerHTML = `<div class="empty-state">${escapeHTML(error.message || "تعذر تحميل الأنشطة.")}</div>`;
+      });
+  }
+  if (state.sessionActive && state.page === "reports") {
+    cloudflareGrades(state.role === "teacher" ? state.currentStudentId : "")
+      .then(({ grades }) => {
+        const panel = $("#cloud-grades-status");
+        if (!panel) return;
+        panel.innerHTML = `<div class="panel-header"><h2>الدرجات السحابية</h2></div>
+          ${grades.length
+            ? `<div class="activity-list">${grades.map((grade) =>
+              `<div class="activity-item"><span class="activity-mark">${iconSvg("quiz", 16)}</span><div><strong>${escapeHTML(grade.activity_name)}</strong><p>${grade.score === null ? "بانتظار التصحيح" : `${grade.score} / ${grade.max_score}`}</p></div></div>`).join("")}</div>`
+            : `<div class="empty-state">لا توجد درجات سحابية بعد.</div>`}`;
+      })
+      .catch(() => {
+        const panel = $("#cloud-grades-status");
+        if (panel) panel.innerHTML = `<div class="panel-header"><h2>الدرجات السحابية</h2></div><div class="empty-state">تعذر تحميل الدرجات السحابية.</div>`;
+      });
+    cloudflareReport(state.role === "teacher" ? state.currentStudentId : "")
+      .then(({ report }) => {
+        const panel = $("#cloud-grades-status");
+        if (!panel) return;
+        if (report.scope === "student") {
+          panel.insertAdjacentHTML("beforeend", `<div class="stats-grid" style="padding:12px">
+            <article class="stat-card"><strong>${Number(report.totalScore || 0)}</strong><span>مجموع الدرجات</span></article>
+            <article class="stat-card"><strong>${Number(report.averagePercentage || 0)}%</strong><span>متوسط الأداء</span></article>
+            <article class="stat-card"><strong>${Number(report.completedActivities || 0)}</strong><span>أنشطة مكتملة</span></article>
+            <article class="stat-card"><strong>${Number(report.overdueActivities || 0)}</strong><span>أنشطة متأخرة</span></article>
+          </div>`);
+        } else if (report.scope === "class") {
+          panel.insertAdjacentHTML("beforeend", `<div class="stats-grid" style="padding:12px">
+            <article class="stat-card"><strong>${Number(report.classAverage || 0)}%</strong><span>متوسط الفصل</span></article>
+          </div><div class="activity-list">${(report.students || []).map((student) =>
+            `<div class="activity-item"><div><strong>${escapeHTML(student.name)}</strong><p>متوسط الأداء: ${Number(student.averagePercentage || 0)}%</p></div></div>`).join("")}</div>`);
+        } else if (report.scope === "overview") {
+          panel.insertAdjacentHTML("beforeend", `<div class="stats-grid" style="padding:12px">
+            <article class="stat-card"><strong>${Number(report.studentCount || 0)}</strong><span>الطلاب النشطون</span></article>
+            <article class="stat-card"><strong>${Number(report.classCount || 0)}</strong><span>الفصول النشطة</span></article>
+          </div><div class="activity-list">${(report.classComparison || []).map((item) =>
+            `<div class="activity-item"><div><strong>${escapeHTML(item.name)}</strong><p>متوسط الأداء: ${Number(item.averagePercentage || 0)}%</p></div></div>`).join("")}</div>`);
+        }
+      })
+      .catch(() => {});
+  }
+  if (state.sessionActive && state.role === "student" && state.page === "reports") {
+    Promise.all([cloudflareLessons(), cloudflareStudentSubmissions(), cloudflareFeedback()])
+      .then(([lessonResult, submissionResult, feedbackResult]) => {
+        const progressPanel = $("#cloud-progress-history");
+        const submissionPanel = $("#cloud-submission-history");
+        const feedbackPanel = $("#cloud-feedback-history");
+        if (progressPanel) {
+          const lessons = lessonResult.lessons || [];
+          progressPanel.innerHTML = `<div class="panel-header"><h2>تقدم الدروس</h2></div>${renderCloudLessonCards(lessons)}`;
+        }
+        if (submissionPanel) {
+          const submissions = submissionResult.submissions || [];
+          submissionPanel.innerHTML = `<div class="panel-header"><h2>سجل الواجبات والاختبارات</h2></div>
+            ${submissions.length
+              ? `<div class="activity-list">${submissions.map((item) => {
+                const status = item.status === "draft"
+                  ? "مسودة محفوظة"
+                  : item.score !== null && item.score !== undefined
+                    ? `تم التصحيح · ${item.score} / ${item.max_score}`
+                    : item.status === "graded"
+                      ? "تم التصحيح"
+                    : "تم التسليم · بانتظار التصحيح";
+                return `<div class="activity-item"><span class="activity-mark">${iconSvg(item.kind === "exam" ? "quiz" : "check", 16)}</span><div><strong>${escapeHTML(item.activity_name)}</strong><p>${status} · المحاولة ${item.attempt_number}</p>${item.submitted_at ? `<small>${escapeHTML(new Date(item.submitted_at).toLocaleString("ar-SA"))}</small>` : ""}</div><button class="text-link" data-action="view-own-submission" data-id="${escapeHTML(item.id)}">التفاصيل</button></div>`;
+              }).join("")}</div>`
+              : `<div class="empty-state">لا توجد تسليمات أو مسودات محفوظة.</div>`}`;
+        }
+        if (feedbackPanel) {
+          const feedback = feedbackResult.feedback || [];
+          feedbackPanel.innerHTML = `<div class="panel-header"><h2>ملاحظات المعلم</h2></div>
+            ${feedback.length
+              ? `<div class="activity-list">${feedback.map((item) => `<div class="activity-item"><span class="activity-mark">${iconSvg("mail", 16)}</span><div><strong>${escapeHTML(item.activity_name)}</strong><p>${escapeHTML(item.content)}</p><small>${escapeHTML(new Date(item.created_at).toLocaleString("ar-SA"))}</small></div></div>`).join("")}</div>`
+              : `<div class="empty-state">لا توجد ملاحظات متاحة حتى الآن.</div>`}`;
+        }
+      })
+      .catch((error) => {
+        ["#cloud-progress-history", "#cloud-submission-history", "#cloud-feedback-history"].forEach((selector) => {
+          const panel = $(selector);
+          if (panel) panel.innerHTML = `<div class="empty-state">${escapeHTML(error.message || "تعذر تحميل سجل الإنجاز.")}</div>`;
+        });
+      });
+  }
+  if (state.sessionActive && state.role === "student" && state.page === "profile") {
+    cloudflareClasses()
+      .then(({ classes }) => {
+        const panel = $("#cloud-student-profile-classes");
+        if (!panel) return;
+        panel.innerHTML = `<div class="panel-header"><h2>فصولي</h2></div>${classes?.length
+          ? `<div class="activity-list">${classes.map((item) => `<div class="activity-item"><span class="activity-mark">${iconSvg("users", 16)}</span><div><strong>${escapeHTML(item.name)}</strong>${item.description ? `<p>${escapeHTML(item.description)}</p>` : ""}</div></div>`).join("")}</div>`
+          : `<div class="empty-state">لم تتم إضافتك إلى فصل حاليًا.</div>`}`;
+      })
+      .catch((error) => {
+        const panel = $("#cloud-student-profile-classes");
+        if (panel) panel.innerHTML = `<div class="empty-state">${escapeHTML(error.message || "تعذر تحميل الفصول.")}</div>`;
+      });
+  }
+  if (state.sessionActive && state.role === "teacher" && state.page === "settings") {
+    Promise.all([cloudflareStudents(), cloudflareClasses(), cloudflareLessons(), cloudflareActivities(), cloudflareMedia(), cloudflareCourses()])
+      .then(([studentResult, classResult, lessonResult, activityResult, mediaResult, courseResult]) => {
+        const select = $("#cloud-class-students");
+        const list = $("#cloud-class-list");
+        const students = studentResult.students || [];
+        const classes = classResult.classes || [];
+        const lessons = lessonResult.lessons || [];
+        const activities = activityResult.activities || [];
+        const courses = courseResult.courses || [];
+        const lessonOptions = lessons.map((lesson) =>
+          `<option value="${escapeHTML(lesson.id)}">${escapeHTML(lesson.name)}</option>`).join("");
+        const classOptions = classes.map((item) =>
+          `<option value="${escapeHTML(item.id)}">${escapeHTML(item.name)}</option>`).join("")
+          || `<option disabled>أنشئ فصلًا أولًا</option>`;
+        if (select) {
+          select.innerHTML = students.map((student) =>
+            `<option value="${escapeHTML(student.id)}">${escapeHTML(student.name)}${student.active ? "" : " (معطّل)"}</option>`).join("")
+            || `<option disabled>لا يوجد طلاب سحابيون</option>`;
+        }
+        ["#cloud-lesson-classes", "#cloud-activity-classes"].forEach((selector) => {
+          const element = $(selector);
+          if (element) element.innerHTML = classOptions;
+        });
+        const lessonMedia = $("#cloud-lesson-media");
+        if (lessonMedia) {
+          lessonMedia.innerHTML = (mediaResult.media || []).map((media) =>
+            `<option value="${escapeHTML(media.id)}">${escapeHTML(media.name)} (${escapeHTML(media.mime_type || "ملف")})</option>`).join("")
+            || `<option disabled>ارفع ملفات إلى مكتبة الوسائط أولًا</option>`;
+        }
+        const lessonCourse = $("#cloud-lesson-course");
+        if (lessonCourse) {
+          lessonCourse.innerHTML = `<option value="">دون وحدة</option>${courses.map((course) =>
+            `<option value="${escapeHTML(course.id)}">${escapeHTML(course.name)}</option>`).join("")}`;
+        }
+        const activityLesson = $("#cloud-activity-lesson");
+        if (activityLesson) activityLesson.innerHTML = `<option value="">دون درس</option>${lessonOptions}`;
+        if (list) {
+          list.innerHTML = classes.map((item) =>
+            `<div class="student-row"><div><strong>${escapeHTML(item.name)}</strong><span>${item.active ? "نشط" : "معطّل"}${item.description ? ` · ${escapeHTML(item.description)}` : ""}</span></div><div class="card-actions"><button class="button small secondary" data-action="edit-cloud-class" data-id="${escapeHTML(item.id)}">تعديل</button><button class="button small danger" data-action="delete-cloud-class" data-id="${escapeHTML(item.id)}">حذف</button></div></div>`).join("")
+            || `<span class="help-text">لم تُنشأ فصول سحابية بعد.</span>`;
+        }
+        const studentList = $("#cloud-student-list");
+        if (studentList) {
+          studentList.innerHTML = students.map((student) =>
+            `<article class="student-row searchable-card" data-active="${student.active ? "active" : "inactive"}" data-search="${escapeHTML(`${student.name} ${student.stage || ""} ${student.level || ""}`.toLocaleLowerCase())}"><div><strong>${escapeHTML(student.name)}</strong><span>${escapeHTML(student.stage || "—")} · ${escapeHTML(student.level || "—")} · ${student.active ? "نشط" : "معطّل"}</span></div><div class="card-actions"><button class="button small secondary" data-action="edit-student" data-id="${escapeHTML(student.id)}">تعديل</button><button class="button small" data-action="view-cloud-student-activity" data-id="${escapeHTML(student.id)}">النشاط</button></div></article>`).join("")
+            || `<span class="help-text">لا توجد حسابات طلاب سحابية.</span>`;
+        }
+        const lessonList = $("#cloud-lesson-list");
+        if (lessonList) {
+          const courseNames = new Map(courses.map((course) => [course.id, course.name]));
+          lessonList.innerHTML = lessons.map((lesson) =>
+            `<div class="student-row"><div><strong>${escapeHTML(lesson.name)}</strong><span>${escapeHTML(lesson.status)} · ترتيب ${Number(lesson.sort_order || 0)}${lesson.course_id ? ` · ${escapeHTML(courseNames.get(lesson.course_id) || "وحدة")}` : ""}${lesson.description ? ` · ${escapeHTML(lesson.description)}` : ""}</span></div><div class="card-actions"><button class="button small secondary" data-action="edit-cloud-lesson" data-id="${escapeHTML(lesson.id)}">تعديل</button></div></div>`).join("")
+            || `<span class="help-text">لا توجد دروس سحابية.</span>`;
+        }
+        const courseList = $("#cloud-course-list");
+        if (courseList) {
+          courseList.innerHTML = courses.map((course) =>
+            `<div class="student-row"><div><strong>${escapeHTML(course.name)}</strong><span>${escapeHTML(course.status)} · ترتيب ${Number(course.sort_order || 0)}${course.description ? ` · ${escapeHTML(course.description)}` : ""}</span></div><div class="card-actions"><button class="button small secondary" data-action="edit-cloud-course" data-id="${escapeHTML(course.id)}">تعديل الوحدة</button></div></div>`).join("")
+            || `<span class="help-text">لا توجد وحدات تعليمية.</span>`;
+        }
+        const activityList = $("#cloud-activity-list");
+        if (activityList) {
+          activityList.innerHTML = activities.map((activity) =>
+            `<div class="student-row"><div><strong>${escapeHTML(activity.name)}</strong><span>${activity.kind === "exam" ? "اختبار" : "واجب"} · ${escapeHTML(activity.status)} · ${activity.starts_at ? `يبدأ ${escapeHTML(new Date(activity.starts_at).toLocaleString("ar-SA"))}` : "متاح دون موعد بدء"}${activity.due_at ? ` · الإغلاق ${escapeHTML(new Date(activity.due_at).toLocaleString("ar-SA"))}` : ""}</span></div><div class="card-actions"><button class="button small secondary" data-action="edit-cloud-activity" data-id="${escapeHTML(activity.id)}">المواعيد والنشر</button><button class="button small secondary" data-action="add-cloud-question" data-id="${escapeHTML(activity.id)}">＋ سؤال</button><button class="button small" data-action="view-cloud-submissions" data-id="${escapeHTML(activity.id)}">التسليمات</button></div></div>`).join("")
+            || `<span class="help-text">لا توجد أنشطة سحابية بعد.</span>`;
+        }
+        const mediaList = $("#cloud-media-list");
+        if (mediaList) {
+          mediaList.innerHTML = (mediaResult.media || []).map((media) =>
+            `<div class="student-row"><div><strong>${escapeHTML(media.name)}</strong><span>${escapeHTML(media.mime_type || "ملف")} · ${Math.ceil(Number(media.size_bytes || 0) / 1024)} كيلوبايت · ${media.visibility === "public" ? "للنشر" : "خاص"}</span></div><div class="card-actions"><button class="button small secondary" data-action="replace-cloud-media" data-id="${escapeHTML(media.id)}">استبدال</button><button class="button small secondary" data-action="copy-cloud-media-link" data-id="${escapeHTML(media.id)}">نسخ الرابط</button><button class="button small danger" data-action="delete-cloud-media" data-id="${escapeHTML(media.id)}">حذف</button></div></div>`).join("")
+            || `<span class="help-text">لا توجد ملفات مرفوعة.</span>`;
+        }
+      })
+      .catch(() => {
+        const list = $("#cloud-class-list");
+        if (list) list.innerHTML = `<span class="help-text">تعذر تحميل بيانات الفصول.</span>`;
+      });
+  }
+}
+
+function cloudDateInput(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (part) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function parseCloudLessonPairs(value, blockType) {
+  return String(value || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
+    const separator = line.indexOf("|");
+    const first = separator < 0 ? "" : line.slice(0, separator).trim();
+    const second = separator < 0 ? "" : line.slice(separator + 1).trim();
+    if (!first || !second) throw new Error("تأكد من كتابة الطرفين في كل سطر مع الفصل بينهما بعلامة |.");
+    return blockType === "vocabulary"
+      ? { type: blockType, word: first, translation: second }
+      : { type: blockType, front: first, back: second };
+  });
+}
+
+function parseCloudLessonResources(value) {
+  return String(value || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
+    const [type, name, ...urlParts] = line.split("|");
+    const resourceType = String(type || "").trim().toLowerCase();
+    const resourceName = String(name || "").trim();
+    const url = urlParts.join("|").trim();
+    if (!["link", "video"].includes(resourceType) || !resourceName || !url) {
+      throw new Error("اكتب كل مورد بهذا الشكل: link أو video | الاسم | الرابط.");
+    }
+    return { type: resourceType, name: resourceName, url };
+  });
+}
+
+async function editCloudClass(id) {
+  try {
+    const { classes } = await cloudflareClasses();
+    const item = classes.find((entry) => entry.id === id);
+    if (!item) throw new Error("الفصل غير موجود.");
+    openModal("تعديل الفصل", `<form><div class="field"><label>اسم الفصل</label><input name="name" value="${escapeHTML(item.name)}" maxlength="100" required></div><div class="field"><label>الوصف</label><textarea name="description" maxlength="500">${escapeHTML(item.description || "")}</textarea></div><div class="field"><label>الحالة</label><select name="active"><option value="true" ${item.active ? "selected" : ""}>نشط</option><option value="false" ${!item.active ? "selected" : ""}>معطّل</option></select></div><div class="form-actions"><button class="button" type="submit">حفظ</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (data) => {
+      try {
+        await cloudflareUpdateClass(id, {
+          name: String(data.get("name") || "").trim(),
+          description: String(data.get("description") || ""),
+          active: data.get("active") === "true",
+        });
+        closeModal(); render(); notify("تم تحديث الفصل.");
+      } catch (error) {
+        notify(error.message || "تعذر تحديث الفصل.");
+      }
+    });
+  } catch (error) {
+    notify(error.message || "تعذر تحميل بيانات الفصل.");
+  }
+}
+
+async function editCloudCourse(id) {
+  try {
+    const { courses } = await cloudflareCourses();
+    const course = courses.find((item) => item.id === id);
+    if (!course) throw new Error("الوحدة غير موجودة.");
+    openModal("تعديل الوحدة التعليمية", `<form><div class="field"><label>اسم الوحدة</label><input name="name" value="${escapeHTML(course.name)}" maxlength="120" required></div><div class="field"><label>الترتيب</label><input name="sortOrder" type="number" min="0" max="10000" value="${Number(course.sort_order || 0)}"></div><div class="field"><label>الوصف</label><textarea name="description" maxlength="2000">${escapeHTML(course.description || "")}</textarea></div><div class="field"><label>الحالة</label><select name="status"><option value="draft" ${course.status === "draft" ? "selected" : ""}>مسودة</option><option value="published" ${course.status === "published" ? "selected" : ""}>منشورة</option><option value="archived" ${course.status === "archived" ? "selected" : ""}>مؤرشفة</option></select></div><div class="form-actions"><button class="button" type="submit">حفظ</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (data) => {
+      try {
+        await cloudflareUpdateCourse(id, {
+          name: String(data.get("name") || "").trim(),
+          description: String(data.get("description") || ""),
+          status: String(data.get("status")),
+          sortOrder: Number(data.get("sortOrder")),
+        });
+        closeModal(); render(); notify("تم تحديث الوحدة.");
+      } catch (error) {
+        notify(error.message || "تعذر تحديث الوحدة.");
+      }
+    });
+  } catch (error) {
+    notify(error.message || "تعذر تحميل بيانات الوحدة.");
+  }
+}
+
+async function editCloudLesson(id) {
+  try {
+    const [result, courseResult, classResult, mediaResult] = await Promise.all([
+      cloudflareLesson(id), cloudflareCourses(), cloudflareClasses(), cloudflareMedia(),
+    ]);
+    const lesson = result.lesson;
+    const sections = result.sections || [];
+    const content = sections.map((section) => section.content_html || "").join(`\n${LESSON_PAGE_BREAK_MARKER}\n`);
+    const blocks = result.blocks || [];
+    const vocabulary = blocks.filter((block) => block.type === "vocabulary");
+    const flashcards = blocks.filter((block) => block.type === "flashcard");
+    const courseOptions = (courseResult.courses || []).map((course) =>
+      `<option value="${escapeHTML(course.id)}" ${course.id === lesson.course_id ? "selected" : ""}>${escapeHTML(course.name)}</option>`).join("");
+    const classOptions = (classResult.classes || []).map((item) =>
+      `<option value="${escapeHTML(item.id)}" ${(result.classIds || []).includes(item.id) ? "selected" : ""}>${escapeHTML(item.name)}</option>`).join("");
+    const mediaOptions = (mediaResult.media || []).map((item) => {
+      const mediaId = String(item.r2_key || "").match(/\/(media-[^/.]+)(?:\.[^/]*)?$/)?.[1];
+      return mediaId
+        ? `<option value="${escapeHTML(mediaId)}" ${(result.resources || []).some((resource) => resource.url === `/api/media/${mediaId}`) ? "selected" : ""}>${escapeHTML(item.name)} (${escapeHTML(item.mime_type || "ملف")})</option>`
+        : "";
+    }).join("");
+    const externalResources = (result.resources || [])
+      .filter((resource) => ["link", "video"].includes(resource.resource_type))
+      .map((resource) => `${resource.resource_type} | ${resource.name} | ${resource.url}`).join("\n");
+    openModal("تعديل الدرس السحابي", `<form><div class="field"><label>اسم الدرس</label><input name="name" value="${escapeHTML(lesson.name)}" maxlength="120" required></div><div class="field"><label>الوحدة</label><select name="courseId"><option value="">دون وحدة</option>${courseOptions}</select></div><div class="field"><label>ترتيب الدرس</label><input name="sortOrder" type="number" min="0" max="10000" value="${Number(lesson.sort_order || 0)}"></div><div class="field"><label>الفصول المستهدفة</label><select name="classIds" multiple size="4">${classOptions}</select></div><div class="field"><label>الوسائط</label><select name="mediaIds" multiple size="5">${mediaOptions || `<option disabled>ارفع وسائط في مكتبة الوسائط أولًا</option>`}</select></div><div class="field"><label>الحالة</label><select name="status"><option value="draft" ${lesson.status === "draft" ? "selected" : ""}>مسودة</option><option value="published" ${lesson.status === "published" ? "selected" : ""}>منشور</option><option value="scheduled" ${lesson.status === "scheduled" ? "selected" : ""}>مجدول</option><option value="archived" ${lesson.status === "archived" ? "selected" : ""}>مؤرشف</option></select></div><div class="field"><label>موعد النشر</label><input name="publishAt" type="datetime-local" value="${cloudDateInput(lesson.publish_at)}"></div><div class="field full"><label>الوصف</label><textarea name="description" maxlength="2000">${escapeHTML(lesson.description || "")}</textarea></div><div class="field full"><label>محتوى الدرس (HTML)</label><textarea name="content" maxlength="50000">${escapeHTML(content)}</textarea><small>استخدم ${LESSON_PAGE_BREAK_MARKER} لفصل الصفحات.</small></div><div class="field full"><label>الكلمات الإنجليزية والترجمة</label><textarea name="vocabulary" maxlength="20000">${escapeHTML(vocabulary.map((item) => `${item.word} | ${item.translation}`).join("\n"))}</textarea><small>كلمة وترجمتها في كل سطر؛ يدعم الطالب النطق الآلي.</small></div><div class="field full"><label>البطاقات التعليمية</label><textarea name="flashcards" maxlength="20000">${escapeHTML(flashcards.map((item) => `${item.front} | ${item.back}`).join("\n"))}</textarea><small>الوجه الأمامي والخلفي في كل سطر.</small></div><div class="field full"><label>روابط تعليمية وفيديو</label><textarea name="externalResources" maxlength="20000">${escapeHTML(externalResources)}</textarea><small>link أو video | الاسم | رابط HTTP/HTTPS.</small></div><div class="form-actions"><button class="button" type="submit">حفظ الدرس</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (data) => {
+      try {
+        const changes = {
+          name: String(data.get("name") || "").trim(),
+          courseId: String(data.get("courseId") || ""),
+          description: String(data.get("description") || ""),
+          status: String(data.get("status")),
+          publishAt: data.get("publishAt") ? new Date(String(data.get("publishAt"))).toISOString() : "",
+          sortOrder: Number(data.get("sortOrder")),
+          classIds: data.getAll("classIds").map(String),
+          mediaIds: data.getAll("mediaIds").map(String),
+          blocks: [
+            ...parseCloudLessonPairs(data.get("vocabulary"), "vocabulary"),
+            ...parseCloudLessonPairs(data.get("flashcards"), "flashcard"),
+          ],
+          resources: parseCloudLessonResources(data.get("externalResources")),
+          content: String(data.get("content") || ""),
+        };
+        await cloudflareUpdateLesson(id, changes);
+        closeModal(); render(); notify("تم تحديث الدرس السحابي.");
+      } catch (error) {
+        notify(error.message || "تعذر تحديث الدرس.");
+      }
+    });
+  } catch (error) {
+    notify(error.message || "تعذر تحميل الدرس.");
+  }
+}
+
+async function viewCloudStudentActivity(id) {
+  try {
+    const result = await cloudflareStudentActivity(id);
+    const progress = (result.lessonProgress || []).map((item) =>
+      `<div class="activity-item"><div><strong>${escapeHTML(item.lesson_name)}</strong><p>${item.status === "completed" ? "مكتمل" : "قيد التعلّم"} · ${Number(item.progress_percent || 0)}% · ${escapeHTML(item.updated_at || "")}</p></div></div>`).join("")
+      || `<p class="help-text">لا يوجد تقدم دراسي مسجل.</p>`;
+    const submissions = (result.submissions || []).map((item) =>
+      `<div class="activity-item"><div><strong>${escapeHTML(item.activity_name)}</strong><p>${escapeHTML(item.status)} · المحاولة ${item.attempt_number} · ${item.score === null ? "بانتظار التصحيح" : `${item.score} / ${item.max_score}`}</p></div><button class="button small secondary" data-action="review-cloud-submission" data-id="${escapeHTML(item.submission_id)}">عرض الإجابة</button></div>`).join("")
+      || `<p class="help-text">لا توجد تسليمات مسجلة.</p>`;
+    openModal(`نشاط ${result.student.name}`, `<section><h3>تقدم الدروس</h3><div class="activity-list">${progress}</div><h3>الواجبات والاختبارات</h3><div class="activity-list">${submissions}</div></section>`);
+  } catch (error) {
+    notify(error.message || "تعذر تحميل نشاط الطالب.");
+  }
+}
+
+async function editCloudActivity(id) {
+  try {
+    const [{ activities }, { lessons }] = await Promise.all([cloudflareActivities(), cloudflareLessons()]);
+    const activity = activities.find((item) => item.id === id);
+    if (!activity) throw new Error("النشاط غير موجود.");
+    const lessonOptions = (lessons || []).map((lesson) =>
+      `<option value="${escapeHTML(lesson.id)}" ${lesson.id === activity.lesson_id ? "selected" : ""}>${escapeHTML(lesson.name)}</option>`).join("");
+    openModal("إعدادات النشاط", `<form><div class="field"><label>الدرس المرتبط</label><select name="lessonId"><option value="">دون درس</option>${lessonOptions}</select></div><div class="field"><label>حالة النشاط</label><select name="status"><option value="draft" ${activity.status === "draft" ? "selected" : ""}>مسودة</option><option value="published" ${activity.status === "published" ? "selected" : ""}>منشور / إعادة فتح</option><option value="scheduled" ${activity.status === "scheduled" ? "selected" : ""}>مجدول</option><option value="archived" ${activity.status === "archived" ? "selected" : ""}>مؤرشف / مغلق</option></select></div><div class="field"><label>موعد البدء</label><input name="startsAt" type="datetime-local" value="${cloudDateInput(activity.starts_at)}"></div><div class="field"><label>موعد التسليم / الإغلاق</label><input name="dueAt" type="datetime-local" value="${cloudDateInput(activity.due_at)}"></div><div class="field"><label>عدد المحاولات</label><input name="maxAttempts" type="number" min="1" max="20" value="${Number(activity.max_attempts || 1)}"></div><div class="field"><label><input name="allowLate" type="checkbox" ${activity.allow_late ? "checked" : ""}> السماح بالتسليم المتأخر</label></div><div class="field"><label><input name="showGrades" type="checkbox" ${activity.show_grades ? "checked" : ""}> إظهار الدرجات للطلاب بعد التصحيح</label></div><div class="field"><label><input name="showAnswers" type="checkbox" ${activity.show_answers ? "checked" : ""}> إظهار الإجابات الصحيحة للطلاب بعد التصحيح</label></div><div class="form-actions"><button class="button" type="submit">حفظ / إعادة فتح</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (data) => {
+      const toIso = (value) => value ? new Date(value).toISOString() : "";
+      try {
+        await cloudflareUpdateActivity(id, {
+          lessonId: String(data.get("lessonId") || ""),
+          status: String(data.get("status")),
+          startsAt: toIso(String(data.get("startsAt") || "")),
+          dueAt: toIso(String(data.get("dueAt") || "")),
+          maxAttempts: Number(data.get("maxAttempts")),
+          allowLate: data.get("allowLate") === "on",
+          showGrades: data.get("showGrades") === "on",
+          showAnswers: data.get("showAnswers") === "on",
+        });
+        closeModal(); render(); notify("تم تحديث النشاط.");
+      } catch (error) {
+        notify(error.message || "تعذر تحديث النشاط.");
+      }
+    });
+  } catch (error) {
+    notify(error.message || "تعذر تحميل النشاط.");
+  }
+}
+
+function addCloudQuestion(activityId) {
+  openModal("إضافة سؤال للنشاط", `<form><div class="field"><label>نص السؤال</label><textarea name="prompt" maxlength="5000" required></textarea></div><div class="form-grid"><div class="field"><label>النوع</label><select name="type"><option value="multiple_choice">اختيار من متعدد</option><option value="true_false">صح أو خطأ</option><option value="short_answer">إجابة قصيرة</option><option value="long_answer">إجابة نصية طويلة</option><option value="fill_blank">إكمال الفراغ</option><option value="matching">مطابقة الكلمات</option><option value="ordering">ترتيب الكلمات</option><option value="translation">ترجمة</option><option value="image">سؤال يعتمد على صورة</option><option value="written">إجابة مقال يدوية</option><option value="file">رفع ملف</option><option value="audio">سؤال يعتمد على صوت</option></select></div><div class="field"><label>الدرجة</label><input name="points" type="number" min="1" max="1000" value="1" required></div></div><div class="field"><label>رابط صورة أو صوت السؤال (اختياري)</label><input name="mediaUrl" type="url" maxlength="2048" placeholder="https://example.com/media.jpg"></div><div class="field"><label>خيارات الإجابة (كل خيار في سطر، للاختيار والمتطابقة والترتيب عند الحاجة)</label><textarea name="options" placeholder="الخيار الأول&#10;الخيار الثاني&#10;الخيار الثالث"></textarea></div><div class="field"><label>رقم الخيار الصحيح (يبدأ من 1)</label><input name="correctIndex" type="number" min="1" value="1"></div><div class="field"><label>الإجابة النموذجية أو JSON المتوقع</label><textarea name="correctAnswer" maxlength="5000" placeholder="إجابة مقبولة&#10;أو [&#34;word1&#34;, &#34;word2&#34;]"></textarea></div><div class="field"><label>إجابات مقبولة بديلة (كل إجابة في سطر)</label><textarea name="alternatives" maxlength="5000"></textarea></div><div class="form-actions"><button class="button" type="submit">حفظ السؤال</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (data) => {
+    const prompt = String(data.get("prompt") || "").trim();
+    const type = String(data.get("type") || "written");
+    const optionsText = String(data.get("options") || "").split(/\r?\n/).map((text) => text.trim()).filter(Boolean);
+    let options = [];
+    if (type === "multiple_choice" || type === "true_false") {
+      if (type === "true_false" && optionsText.length === 0) optionsText.push("صح", "خطأ");
+      if (optionsText.length < 2) {
+        notify("أدخل خيارين على الأقل للسؤال الموضوعي.");
+        return;
+      }
+      const correctIndex = Number(data.get("correctIndex")) - 1;
+      if (!Number.isInteger(correctIndex) || correctIndex < 0 || correctIndex >= optionsText.length) {
+        notify("حدد رقم خيار صحيح موجود.");
+        return;
+      }
+      options = optionsText.map((text, index) => ({ text, isCorrect: index === correctIndex, sortOrder: index }));
+    }
+    try {
+      await cloudflareCreateQuestion({
+        activityId,
+        prompt,
+        type,
+        points: Number(data.get("points")),
+        correctAnswer: String(data.get("correctAnswer") || ""),
+        alternatives: String(data.get("alternatives") || ""),
+        mediaUrl: String(data.get("mediaUrl") || ""),
+        code: `ITQ-${crypto.randomUUID()}`,
+        options,
+      });
+      closeModal(); render(); notify("تمت إضافة السؤال للنشاط.");
+    } catch (error) {
+      notify(error.message || "تعذر إضافة السؤال.");
+    }
+  });
+}
+
+async function viewCloudSubmissions(activityId) {
+  try {
+    const { submissions } = await cloudflareActivitySubmissions(activityId);
+    const entries = (submissions || []).map((item) =>
+      `<div class="activity-item"><div><strong>${escapeHTML(item.student_name)}</strong><p>المحاولة ${item.attempt_number} · ${escapeHTML(item.status)} · ${item.score === null ? "بانتظار التصحيح" : `${item.score} / ${item.max_score}`}</p></div><button class="button small secondary" data-action="review-cloud-submission" data-id="${escapeHTML(item.id)}">مراجعة وتصحيح</button></div>`).join("");
+    openModal("تسليمات النشاط", `<div class="activity-list">${entries || `<p class="help-text">لا توجد تسليمات حتى الآن.</p>`}</div>`);
+  } catch (error) {
+    notify(error.message || "تعذر تحميل التسليمات.");
+  }
+}
+
+async function reviewCloudSubmission(id) {
+  try {
+    const { submission, answers } = await cloudflareSubmission(id);
+    const answerMarkup = answers.map((answer) => {
+      const selected = answer.options?.find((option) => option.id === answer.selected_option_id)?.text;
+      const fileLink = answer.media_url
+        ? `<p><a class="text-link" href="${escapeHTML(`${ITQAN_API_URL}${answer.media_url}`)}" target="_blank" rel="noopener noreferrer">عرض ملف الإجابة</a></p>`
+        : "";
+      return `<section class="panel"><h3>${escapeHTML(answer.prompt)} <small>(${answer.points} درجة)</small></h3><p>إجابة الطالب: ${escapeHTML(selected || answer.text_answer || answer.answer_json || "لم يقدّم إجابة")}</p>${fileLink}${answer.correct_answer ? `<p>الإجابة النموذجية: ${escapeHTML(answer.correct_answer)}</p>` : ""}${answer.options?.length ? `<p>الخيارات: ${answer.options.map((option) => `${escapeHTML(option.text)}${option.is_correct ? " ✓" : ""}`).join(" · ")}</p>` : ""}</section>`;
+    }).join("") || `<p class="help-text">لا توجد إجابات محفوظة.</p>`;
+    const maxScore = Number(submission.max_score || answers.reduce((sum, item) => sum + Number(item.points || 0), 0) || 100);
+    openModal(`مراجعة إجابة ${submission.student_name || "الطالب"}`, `<div class="activity-list">${answerMarkup}</div><form><div class="form-grid"><div class="field"><label>الدرجة</label><input name="score" type="number" min="0" max="${maxScore}" step="0.5" value="${submission.score ?? 0}" required></div><div class="field"><label>من</label><input name="maxScore" type="number" min="1" value="${maxScore}" required></div><div class="field full"><label>ملاحظة للطالب (اختياري)</label><textarea name="feedback" maxlength="10000"></textarea></div></div><div class="form-actions"><button class="button" type="submit">حفظ التصحيح والملاحظة</button><button class="button ghost" type="button" data-action="close-modal">إغلاق</button></div></form>`, async (data) => {
+      const score = Number(data.get("score"));
+      const limit = Number(data.get("maxScore"));
+      try {
+        await cloudflareGradeSubmission(id, score, limit);
+        const feedback = String(data.get("feedback") || "").trim();
+        if (feedback) await cloudflareAddFeedback(id, feedback);
+        closeModal(); render(); notify("تم حفظ التصحيح.");
+      } catch (error) {
+        notify(error.message || "تعذر حفظ التصحيح.");
+      }
+    });
+  } catch (error) {
+    notify(error.message || "تعذر تحميل إجابة الطالب.");
+  }
+}
+
+async function viewCloudLesson(id) {
+  try {
+    const result = await cloudflareLesson(id);
+    const content = (result.sections || []).map((section) =>
+      `<section class="cloud-lesson-section">${section.title ? `<h2>${escapeHTML(section.title)}</h2>` : ""}${sanitizeLessonEditorHtml(section.content_html || "")}</section>`).join("");
+    const resources = (result.resources || []).map((resource) => {
+      const url = resource.url.startsWith("/api/media/")
+        ? `${ITQAN_API_URL}${resource.url}`
+        : safeDownloadUrl(resource.url);
+      if (!url) return "";
+      const resourceType = String(resource.resource_type || "").toLowerCase();
+      if (resourceType.startsWith("audio/")) {
+        return `<p><strong>${escapeHTML(resource.name)}</strong><audio controls src="${escapeHTML(url)}"></audio></p>`;
+      }
+      if (resourceType.startsWith("image/")) {
+        return `<p><img src="${escapeHTML(url)}" alt="${escapeHTML(resource.name)}" loading="lazy"></p>`;
+      }
+      if (resourceType.startsWith("video/")) {
+        return `<p><strong>${escapeHTML(resource.name)}</strong><video controls preload="metadata"><source src="${escapeHTML(url)}" type="${escapeHTML(resourceType)}"></video></p>`;
+      }
+      if (resourceType === "application/pdf") {
+        return `<section><h3>${escapeHTML(resource.name)}</h3><iframe class="cloud-pdf-preview" src="${escapeHTML(url)}" title="${escapeHTML(resource.name)}" loading="lazy"></iframe><p><a class="text-link" href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer">فتح ملف PDF</a></p></section>`;
+      }
+      if (resourceType === "video") {
+        const embedUrl = cloudVideoEmbedUrl(url);
+        return embedUrl
+          ? `<section><h3>${escapeHTML(resource.name)}</h3><iframe class="cloud-video-frame" src="${escapeHTML(embedUrl)}" title="${escapeHTML(resource.name)}" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></section>`
+          : `<p><strong>${escapeHTML(resource.name)}</strong> · <a class="text-link" href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer">مشاهدة الفيديو</a></p>`;
+      }
+      return `<p><a class="text-link" href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(resource.name)}</a></p>`;
+    }).join("");
+    const blocks = renderCloudLessonBlocks(result.blocks || []);
+    const progress = Math.max(0, Math.min(100, Number(result.lesson.progress_percent || 0)));
+    const studentControls = state.role === "student"
+      ? `<div class="form-actions"><span id="cloud-lesson-progress-label" role="status">التقدم: ${progress}%</span><button class="button small secondary" data-action="speak-cloud-lesson">استمع إلى نص الدرس</button><button class="button small" data-action="complete-cloud-lesson" data-id="${escapeHTML(id)}" ${result.lesson.progress_status === "completed" ? "disabled" : ""}>${result.lesson.progress_status === "completed" ? "مكتمل" : "أكملت الدرس"}</button></div>`
+      : "";
+    openModal(lessonHeading(result.lesson.name), `${studentControls}<article id="cloud-lesson-reader" class="cloud-lesson-content" style="max-height:65vh;overflow:auto">${content || `<p>لا يوجد محتوى مضاف لهذا الدرس.</p>`}${resources}${blocks}</article>`);
+    if (state.role !== "student") return;
+    let highestProgress = progress;
+    let pendingProgress = progress;
+    let saveTimer;
+    const reader = $("#cloud-lesson-reader");
+    const progressLabel = $("#cloud-lesson-progress-label");
+    if (progress === 0 && result.lesson.progress_status !== "completed") {
+      cloudflareSaveLessonProgress(id, 0, 0, "started")
+        .catch((error) => notify(error.message || "تعذر تسجيل تقدم الدرس."));
+    }
+    reader.addEventListener("scroll", () => {
+      const scrollable = reader.scrollHeight - reader.clientHeight;
+      if (scrollable <= 0) return;
+      pendingProgress = Math.max(highestProgress, Math.min(99, Math.round((reader.scrollTop / scrollable) * 100)));
+      if (pendingProgress <= highestProgress) return;
+      progressLabel.textContent = `التقدم: ${pendingProgress}%`;
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        cloudflareSaveLessonProgress(id, pendingProgress, 0, "started")
+          .then(() => { highestProgress = pendingProgress; })
+          .catch((error) => notify(error.message || "تعذر حفظ تقدم الدرس."));
+      }, 500);
+    });
+  } catch (error) {
+    notify(error.message || "تعذر فتح الدرس.");
+  }
+}
+
+async function viewOwnSubmission(id) {
+  try {
+    const [{ submission, answers }, { feedback }] = await Promise.all([
+      cloudflareSubmission(id),
+      cloudflareFeedback(id),
+    ]);
+    const answerMarkup = (answers || []).map((answer) => {
+      const selected = (answer.options || []).find((option) => option.id === answer.selected_option_id);
+      const response = answer.text_answer || selected?.text || (answer.media_url ? "ملف مرفق" : "لا توجد إجابة محفوظة");
+      const fileLink = answer.media_url?.startsWith("/api/media/")
+        ? `<p><a class="text-link" href="${escapeHTML(`${ITQAN_API_URL}${answer.media_url}`)}" target="_blank" rel="noopener noreferrer">فتح الملف المرفق</a></p>`
+        : "";
+      const correctAnswer = answer.correct_answer
+        ? `<p>الإجابة الصحيحة: ${escapeHTML(answer.correct_answer)}</p>`
+        : "";
+      return `<div class="activity-item"><div><strong>${escapeHTML(answer.prompt)}</strong><p>${escapeHTML(response)}</p>${fileLink}${correctAnswer}</div></div>`;
+    }).join("");
+    const grade = submission.score === null || submission.score === undefined
+      ? "بانتظار التصحيح"
+      : `${submission.score} / ${submission.max_score}`;
+    const feedbackMarkup = (feedback || []).length
+      ? `<section><h3>ملاحظات المعلم</h3><div class="activity-list">${feedback.map((item) => `<p>${escapeHTML(item.content)}</p>`).join("")}</div></section>`
+      : "";
+    openModal(`تفاصيل ${lessonHeading(submission.activity_name || "التسليم")}`, `<p>الحالة: ${submission.status === "graded" ? "تم التصحيح" : submission.status === "draft" ? "مسودة محفوظة" : "تم التسليم"} · الدرجة: ${grade}</p><div class="activity-list">${answerMarkup || `<p class="help-text">لا توجد إجابات محفوظة.</p>`}</div>${feedbackMarkup}`);
+  } catch (error) {
+    notify(error.message || "تعذر تحميل تفاصيل التسليم.");
+  }
+}
+
+function lessonHeading(value) {
+  return String(value || "الدرس").slice(0, 120);
+}
+
+function getCloudActivityAnswers(form, questions, includeEmpty = false) {
+  const answers = [];
+  for (const question of questions) {
+    if (["multiple_choice", "true_false"].includes(question.type)) {
+      const optionId = String(form.elements.namedItem(`answer-${question.id}`)?.value || "");
+      if (includeEmpty || optionId) answers.push({ questionId: question.id, optionId });
+      continue;
+    }
+    if (question.type === "file" || question.type === "audio") {
+      const mediaId = String(form.elements.namedItem(`file-${question.id}`)?.dataset.mediaId || "");
+      if (includeEmpty || mediaId) answers.push({ questionId: question.id, ...(mediaId ? { mediaId } : {}) });
+      continue;
+    }
+    if (["matching", "ordering"].includes(question.type)) {
+      const text = String(form.elements.namedItem(`answer-${question.id}`)?.value || "").trim();
+      if (includeEmpty || text) answers.push({
+        questionId: question.id,
+        answerJson: text.split(/\r?\n/).map((value) => value.trim()).filter(Boolean),
+      });
+      continue;
+    }
+    const text = String(form.elements.namedItem(`answer-${question.id}`)?.value || "").trim();
+    if (includeEmpty || text) answers.push({ questionId: question.id, text });
+  }
+  return answers;
+}
+
+let offlineDraftSyncPromise = null;
+
+async function syncOfflineCloudDrafts() {
+  if (!state.sessionActive || state.role !== "student" || !state.currentStudentId || !navigator.onLine) return;
+  if (offlineDraftSyncPromise) return offlineDraftSyncPromise;
+  const studentId = state.currentStudentId;
+  const pendingActivities = new Set(
+    ItqanOfflineDrafts.list(studentId)
+      .filter((draft) => draft.pendingSubmission)
+      .map((draft) => draft.activityId),
+  );
+  const activeForm = $('.modal form[data-offline-activity-id]', $("#modal-root"));
+  offlineDraftSyncPromise = ItqanOfflineDrafts.sync(studentId, {
+    online: navigator.onLine,
+    excludeActivityIds: activeForm ? [activeForm.dataset.offlineActivityId] : [],
+    saveDraft: (draft) => cloudflareSaveSubmissionDraft(
+      draft.activityId, draft.answers, draft.clientSubmissionId,
+    ),
+    submit: (draft) => cloudflareSubmitActivity(
+      draft.activityId, draft.answers, draft.clientSubmissionId,
+    ),
+  });
+  try {
+    const result = await offlineDraftSyncPromise;
+    for (const failure of result.failures) {
+      const form = $('.modal form[data-offline-activity-id]', $("#modal-root"));
+      const status = form?.querySelector("[data-cloud-draft-status]");
+      if (form?.dataset.offlineActivityId === failure.activityId && status) {
+        status.textContent = `تعذرت المزامنة؛ بقيت المسودة محفوظة على هذا الجهاز. ${failure.error.message || ""}`;
+      } else {
+        notify(`تعذرت مزامنة مسودة النشاط. بقيت محفوظة على هذا الجهاز. ${failure.error.message || ""}`);
+      }
+    }
+    if (result.submitted) {
+      const form = $('.modal form[data-offline-activity-id]', $("#modal-root"));
+      if (form && pendingActivities.has(form.dataset.offlineActivityId)) {
+        closeModal();
+        render();
+      }
+      notify("تم إرسال الإجابات المحفوظة بعد عودة الاتصال.");
+    }
+  } finally {
+    offlineDraftSyncPromise = null;
+  }
+}
+
+window.addEventListener("online", () => {
+  const form = $('.modal form[data-offline-activity-id]', $("#modal-root"));
+  if (form?.syncOfflineDraft) {
+    form.syncOfflineDraft().catch((error) => {
+      console.error("تعذر حفظ المسودة بعد عودة الاتصال:", error);
+      notify(error.message || "تعذر حفظ المسودة بعد عودة الاتصال.");
+    });
+  }
+  syncOfflineCloudDrafts().catch((error) => {
+    console.error("تعذرت مزامنة المسودات المحفوظة:", error);
+    notify(error.message || "تعذرت مزامنة المسودات المحفوظة.");
+  });
+});
+
+function attachCloudDraftAutosave(form, activityId, questions) {
+  const status = $("[data-cloud-draft-status]", form);
+  const submitButton = $('button[type="submit"]', form);
+  const studentId = state.currentStudentId;
+  let timer;
+  let saveQueue = Promise.resolve();
+  const save = async (answers, pendingSubmission = false) => {
+    const localDraft = ItqanOfflineDrafts.save(studentId, activityId, answers, { pendingSubmission });
+    if (!navigator.onLine) {
+      if (status) status.textContent = pendingSubmission
+        ? "حُفظت الإجابات على هذا الجهاز، وستُرسل عند عودة الاتصال."
+        : "حُفظت المسودة على هذا الجهاز، وستتم مزامنتها عند عودة الاتصال.";
+      return localDraft;
+    }
+    if (status) status.textContent = "جارٍ حفظ المسودة…";
+    const request = saveQueue.catch(() => {})
+      .then(() => cloudflareSaveSubmissionDraft(activityId, answers, localDraft.clientSubmissionId));
+    saveQueue = request;
+    try {
+      const result = await request;
+      ItqanOfflineDrafts.markSynced(studentId, activityId, localDraft.revision);
+      form.dataset.draftSubmissionId = result.submissionId;
+      if (status) status.textContent = "حُفظت المسودة تلقائيًا.";
+      return localDraft;
+    } catch (error) {
+      if (status) status.textContent = `حُفظت على هذا الجهاز، وتعذرت المزامنة: ${error.message || "خطأ في الاتصال."}`;
+      return localDraft;
+    }
+  };
+  const schedule = () => {
+    clearTimeout(timer);
+    const answers = getCloudActivityAnswers(form, questions);
+    try {
+      ItqanOfflineDrafts.save(studentId, activityId, answers);
+      if (status) status.textContent = navigator.onLine
+        ? "حُفظت على هذا الجهاز؛ جارٍ مزامنتها…"
+        : "حُفظت المسودة على هذا الجهاز، وستتم مزامنتها عند عودة الاتصال.";
+    } catch (error) {
+      if (status) status.textContent = error.message || "تعذر حفظ المسودة على هذا الجهاز.";
+      notify(error.message || "تعذر حفظ المسودة على هذا الجهاز.");
+      return;
+    }
+    if (!navigator.onLine) return;
+    timer = setTimeout(() => {
+      save(answers).catch((error) => notify(error.message || "تعذر حفظ المسودة."));
+    }, 500);
+  };
+  form.addEventListener("input", (event) => {
+    if (event.target.type !== "file") schedule();
+  });
+  form.addEventListener("change", async (event) => {
+    const input = event.target;
+    if (input.type !== "file") {
+      schedule();
+      return;
+    }
+    const file = input.files?.[0];
+    if (!file) return;
+    const previousMediaId = input.dataset.mediaId || "";
+    input.dataset.mediaId = "";
+    input.disabled = true;
+    if (submitButton) submitButton.disabled = true;
+    if (status) status.textContent = "جارٍ رفع الملف وحفظه…";
+    try {
+      const uploaded = await cloudflareUploadSubmissionMedia(file);
+      input.dataset.mediaId = uploaded.media.id;
+      const questionId = input.name.slice("file-".length);
+      const hint = $$("[data-file-status]", form).find((item) => item.dataset.fileStatus === questionId);
+      if (hint) hint.textContent = `تم حفظ الملف: ${file.name}`;
+      await save(getCloudActivityAnswers(form, questions));
+    } catch (error) {
+      input.dataset.mediaId = previousMediaId;
+      notify(error.message || "تعذر رفع الملف أو حفظ المسودة.");
+      if (status) status.textContent = error.message || "تعذر حفظ المسودة.";
+    } finally {
+      input.disabled = false;
+      if (submitButton) submitButton.disabled = false;
+    }
+  });
+  form.syncOfflineDraft = async () => {
+    const localDraft = ItqanOfflineDrafts.get(studentId, activityId);
+    if (localDraft?.pendingSubmission) return localDraft;
+    return save(getCloudActivityAnswers(form, questions));
+  };
+  const localDraft = ItqanOfflineDrafts.get(studentId, activityId);
+  if (localDraft && !localDraft.pendingSubmission && !localDraft.syncedAt && navigator.onLine) {
+    form.syncOfflineDraft().catch((error) => {
+      console.error("تعذر مزامنة المسودة عند فتح النشاط:", error);
+    });
+  }
+  return async (answers) => {
+    clearTimeout(timer);
+    await saveQueue.catch(() => {});
+    return save(answers, true);
+  };
+}
+
+async function solveCloudActivity(id) {
+  try {
+    const { activity, questions } = await cloudflareActivity(id);
+    const { submissions } = await cloudflareStudentSubmissions(id);
+    const draft = (submissions || []).find((submission) => submission.status === "draft");
+    const draftDetails = draft ? await cloudflareSubmission(draft.id) : null;
+    const savedAnswers = new Map((draftDetails?.answers || []).map((answer) => [answer.question_id, answer]));
+    const localDraft = ItqanOfflineDrafts.get(state.currentStudentId, id);
+    if (localDraft) {
+      for (const answer of localDraft.answers) {
+        savedAnswers.set(answer.questionId, {
+          selected_option_id: answer.optionId || "",
+          text_answer: answer.text || "",
+          answer_json: answer.answerJson === undefined ? null : JSON.stringify(answer.answerJson),
+          media_url: answer.mediaId ? `/api/media/${encodeURIComponent(answer.mediaId)}` : null,
+        });
+      }
+    }
+    const fields = questions.map((question) => {
+      const label = escapeHTML(question.prompt);
+      const saved = savedAnswers.get(question.id);
+      if (["multiple_choice", "true_false"].includes(question.type)) {
+        return `<div class="field full"><label>${label}</label><select name="answer-${escapeHTML(question.id)}" required><option value="">اختر الإجابة</option>${(question.options || []).map((option) => `<option value="${escapeHTML(option.id)}" ${option.id === saved?.selected_option_id ? "selected" : ""}>${escapeHTML(option.text)}</option>`).join("")}</select></div>`;
+      }
+        if (question.type === "image") {
+          const media = question.media_url ? `<img src="${escapeHTML(question.media_url)}" alt="صورة السؤال" style="max-width:min(100%,600px);max-height:280px" loading="lazy">` : "";
+          return `<div class="field full">${media}<label>${label}</label><textarea name="answer-${escapeHTML(question.id)}" maxlength="10000" required>${escapeHTML(saved?.text_answer || "")}</textarea></div>`;
+        }
+        if (question.type === "audio") {
+          const media = question.media_url ? `<audio controls src="${escapeHTML(question.media_url)}"></audio>` : "";
+          return `<div class="field full">${media}<label>${label}</label><input name="file-${escapeHTML(question.id)}" data-media-id="${escapeHTML(String(saved?.media_url || "").match(/^\/api\/media\/([^/?#]+)$/)?.[1] || "")}" type="file" accept="audio/*"><small>يمكن رفع تسجيل إجابة بديل بحد أقصى 5 ميغابايت.</small></div>`;
+        }
+        if (["matching", "ordering"].includes(question.type)) {
+          const savedJson = saved?.answer_json
+            ? (() => {
+                try {
+                  const parsed = JSON.parse(saved.answer_json);
+                  return Array.isArray(parsed) ? parsed.join("\n") : "";
+                } catch {
+                  return "";
+                }
+              })()
+            : "";
+          return `<div class="field full"><label>${label}</label><textarea name="answer-${escapeHTML(question.id)}" maxlength="10000" placeholder="أدخل الإجابة مع عنصر في كل سطر" required>${escapeHTML(savedJson)}</textarea></div>`;
+        }
+      if (question.type === "file" || question.type === "audio") {
+        const savedMediaId = String(saved?.media_url || "").match(/^\/api\/media\/([^/?#]+)$/)?.[1] || "";
+        const savedMediaUrl = savedMediaId ? `${ITQAN_API_URL}${saved.media_url}` : "";
+        return `<div class="field full"><label>${label}</label><input name="file-${escapeHTML(question.id)}" data-media-id="${escapeHTML(savedMediaId)}" type="file" ${question.type === "audio" ? 'accept="audio/*"' : ""} ${savedMediaId ? "" : "required"}><small data-file-status="${escapeHTML(question.id)}">${savedMediaId ? `ملف محفوظ في المسودة: <a href="${escapeHTML(savedMediaUrl)}" target="_blank" rel="noopener noreferrer">عرض الملف</a>. اختر ملفًا جديدًا لاستبداله.` : "بحد أقصى 5 ميغابايت."}</small></div>`;
+      }
+      return `<div class="field full"><label>${label}</label><textarea name="answer-${escapeHTML(question.id)}" maxlength="10000" required>${escapeHTML(saved?.text_answer || "")}</textarea></div>`;
+    }).join("");
+    openModal(`حل: ${lessonHeading(activity.name)}`, `<p>${escapeHTML(activity.description || "أجب عن الأسئلة ثم أرسل الإجابات.")}</p><p class="help-text" data-cloud-draft-status role="status">${localDraft ? "استُعيدت مسودتك من هذا الجهاز." : draft ? "استُعيدت مسودتك المحفوظة." : "تُحفظ الإجابات تلقائيًا على هذا الجهاز والحساب."}</p><form data-offline-activity-id="${escapeHTML(id)}"><div class="form-grid">${fields || `<p class="help-text">لم يضف المعلم أسئلة لهذا النشاط بعد.</p>`}</div><div class="form-actions"><button class="button" type="submit" ${questions.length ? "" : "disabled"}>إرسال الإجابات</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (data, form) => {
+      const submit = $('button[type="submit"]', form);
+      const status = $("[data-cloud-draft-status]", form);
+      if (submit) submit.disabled = true;
+      try {
+        const answers = [];
+        for (const question of questions) {
+          if (["multiple_choice", "true_false"].includes(question.type)) {
+            answers.push({ questionId: question.id, optionId: String(data.get(`answer-${question.id}`) || "") });
+            continue;
+          }
+          if (["matching", "ordering"].includes(question.type)) {
+            answers.push({
+              questionId: question.id,
+              answerJson: String(data.get(`answer-${question.id}`) || "").split(/\r?\n/).map((value) => value.trim()).filter(Boolean),
+            });
+            continue;
+          }
+          if (question.type === "file" || question.type === "audio") {
+            const input = form.elements.namedItem(`file-${question.id}`);
+            let mediaId = input?.dataset.mediaId || "";
+            const file = input?.files?.[0];
+            if (!mediaId && file) {
+              const uploaded = await cloudflareUploadSubmissionMedia(file);
+              mediaId = uploaded.media.id;
+              input.dataset.mediaId = mediaId;
+            }
+            if (!mediaId) {
+              notify("اختر ملفًا لكل سؤال مرفق.");
+              return;
+            }
+            answers.push({ questionId: question.id, mediaId });
+            continue;
+          }
+          answers.push({ questionId: question.id, text: String(data.get(`answer-${question.id}`) || "").trim() });
+        }
+        await saveDraft(answers);
+        const draftRecord = ItqanOfflineDrafts.get(state.currentStudentId, id);
+        if (!navigator.onLine) {
+          if (status) status.textContent = "حُفظت الإجابات على هذا الجهاز، وستُرسل تلقائيًا عند عودة الاتصال.";
+          notify("انقطع الاتصال. حُفظت الإجابات على هذا الجهاز وستُرسل عند عودة الاتصال.");
+          return;
+        }
+        let result;
+        try {
+          result = await cloudflareSubmitActivity(id, answers, draftRecord.clientSubmissionId);
+        } catch (error) {
+          if (!error.status || error.status >= 500) {
+            ItqanOfflineDrafts.save(state.currentStudentId, id, answers, { pendingSubmission: true });
+            if (status) status.textContent = "تعذر الاتصال. حُفظت الإجابات على هذا الجهاز وستُرسل عند عودة الاتصال.";
+            notify("تعذر إرسال الإجابات بسبب الاتصال. حُفظت على هذا الجهاز وستُرسل تلقائيًا عند عودة الاتصال.");
+            return;
+          }
+          ItqanOfflineDrafts.save(state.currentStudentId, id, answers, { pendingSubmission: false });
+          throw error;
+        }
+        ItqanOfflineDrafts.remove(state.currentStudentId, id);
+        closeModal(); render();
+        notify(result.autoGraded
+          ? result.score === null ? "تم التصحيح تلقائيًا." : `تم التصحيح تلقائيًا: ${result.score} درجة.`
+          : "تم إرسال الإجابات بنجاح.");
+      } catch (error) {
+        notify(error.message || "تعذر إرسال الإجابات.");
+      } finally {
+        if (submit?.isConnected) submit.disabled = false;
+      }
+    });
+    const form = $(".modal form", $("#modal-root"));
+    const saveDraft = attachCloudDraftAutosave(form, id, questions);
+  } catch (error) {
+    notify(error.message || "تعذر فتح النشاط.");
+  }
+}
+
+document.addEventListener("click", (event) => {
+  const target = event.target.closest("[data-page], [data-action], [data-role], [data-local-role], [data-settings-area], [data-settings-category], [data-list-filter], [data-event-action]");
+  if (!target) return;
+  if (target.dataset.listFilter) {
+    state.listFilters[target.dataset.listFilter] = target.dataset.filterValue;
+    save(); render();
+    return;
+  }
+  if (target.dataset.settingsArea) {
+    state.settingsArea = target.dataset.settingsArea;
+    state.settingsCategory = "";
+    save(); render();
+    return;
+  }
+  if (target.dataset.settingsCategory) {
+    state.settingsCategory = target.dataset.settingsCategory;
+    save(); render();
+    return;
+  }
+  if (target.dataset.eventAction === "toggle") {
+    if (state.role !== "teacher") return;
+    const events = getEventSettings();
+    const event = events.find((item) => item.id === target.dataset.eventId);
+    if (!event) return;
+    event.active = !event.active;
+    if (saveEventSettings(events)) {
+      render();
+      notify(event.active ? "تم تفعيل الفعالية." : "تم إلغاء الفعالية.");
+    }
+    return;
+  }
+  if (target.dataset.page) {
+    activeLessonId = "";
+    readerMode = "read";
+    state.page = target.dataset.page;
+    save(); render();
+    closeSidebar();
+    return;
+  }
+  if (target.dataset.localRole) {
+    renderLocalAccess(target.dataset.localRole);
+    return;
+  }
+  const id = target.dataset.id;
+  switch (target.dataset.action) {
+    case "enter-local-teacher":
+      break;
+    case "logout":
+      cloudflareLogout();
+      state.sessionActive = false;
+      state.role = "student";
+      state.currentStudentId = "";
+      state.cloudUser = null;
+      state.localAccessRole = "teacher";
+      activeLessonId = "";
+      state.page = "home";
+      save();
+      render();
+      break;
+    case "back-to-lessons":
+      exitReaderFullscreen();
+      activeLessonId = "";
+      readerMode = "read";
+      readerPanel = "";
+      state.page = lessonReturnPage || "lessons";
+      save(); render(); window.scrollTo(0, 0);
+      break;
+    case "reader-home":
+      exitReaderFullscreen();
+      activeLessonId = "";
+      readerMode = "read";
+      readerPanel = "";
+      state.page = "home";
+      save(); render(); window.scrollTo(0, 0);
+      break;
+    case "toggle-reader-panel":
+      readerPanel = readerPanel === target.dataset.panel ? "" : target.dataset.panel;
+      render();
+      break;
+    case "open-question-bank":
+      if (state.role !== "teacher") break;
+      activeLessonId = "";
+      readerMode = "read";
+      state.page = "questionBank";
+      save(); render();
+      break;
+    case "add-lesson-question-by-code":
+      openAddLessonQuestionByCode();
+      break;
+    case "remove-lesson-question":
+      removeQuestionFromLesson(target.dataset.code);
+      break;
+    case "new-lesson-flashcard":
+      openLessonFlashcardForm();
+      break;
+    case "delete-lesson-flashcard":
+      deleteLessonFlashcard(target.dataset.cardId);
+      break;
+    case "flip-lesson-flashcard": {
+      const card = target.closest(".lesson-flashcard");
+      if (card) {
+        card.classList.toggle("is-flipped");
+        target.setAttribute("aria-pressed", String(card.classList.contains("is-flipped")));
+        target.textContent = card.classList.contains("is-flipped") ? "عرض السؤال" : "إظهار الإجابة";
+      }
+      break;
+    }
+    case "copy-question-code":
+      copyQuestionCode(target.dataset.code);
+      break;
+    case "close-reader-panel":
+      readerPanel = "";
+      render();
+      break;
+    case "go-to-reader-page": {
+      const pageIndex = Number(target.dataset.pageIndex);
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const totalPages = lesson ? getLessonPages(lesson).length + 1 : 0;
+      if (Number.isInteger(pageIndex) && pageIndex >= 0 && pageIndex < totalPages) {
+        readerPageIndex = normalizeReaderPageIndex(pageIndex, totalPages);
+        saveReaderPosition(activeLessonId, readerPageIndex);
+        readerPanel = "";
+        render();
+        if (target.dataset.annotationId) {
+          requestAnimationFrame(() => {
+            const annotation = $$(".reader-rich-body [data-reader-annotation-id]")
+              .find((element) => element.dataset.readerAnnotationId === target.dataset.annotationId);
+            annotation?.scrollIntoView({ block: "center", behavior: "smooth" });
+          });
+        }
+      }
+      break;
+    }
+    case "jump-to-reader-page": {
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const totalPages = lesson ? getLessonPages(lesson).length + 1 : 0;
+      const requestedPage = Number($("[data-reader-page-input]")?.value);
+      if (!Number.isInteger(requestedPage) || requestedPage < 1 || requestedPage > totalPages) {
+        notify(`أدخل رقم صفحة بين 1 و${totalPages}.`);
+        break;
+      }
+      readerPageIndex = normalizeReaderPageIndex(requestedPage - 1, totalPages);
+      readerPanel = "";
+      saveReaderPosition(activeLessonId, readerPageIndex);
+      render();
+      break;
+    }
+    case "reader-page-step": {
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const totalPages = lesson ? getLessonPages(lesson).length + 1 : 0;
+      const preferences = getReaderPreferences();
+      const displayMode = state.role === "teacher" ? preferences.displayMode : "single";
+      const displayed = getReaderDisplayedPageIndices(readerPageIndex, totalPages, displayMode);
+      const lastDisplayed = displayed[displayed.length - 1];
+      const step = Number(target.dataset.step);
+      if (displayMode === "double") {
+        readerPageIndex = step > 0
+          ? (readerPageIndex === 0 ? 1 : Math.min(readerPageIndex + 2, totalPages - 1))
+          : (readerPageIndex <= 1 ? 0 : readerPageIndex - 2);
+      } else {
+        readerPageIndex = Math.max(0, Math.min(readerPageIndex + step, totalPages - 1));
+      }
+      if (readerPageIndex === lastDisplayed && step > 0) break;
+      readerPageIndex = normalizeReaderPageIndex(readerPageIndex, totalPages, displayMode);
+      saveReaderPosition(activeLessonId, readerPageIndex);
+      render();
+      break;
+    }
+    case "reader-zoom":
+      readerZoom = Math.max(60, Math.min(150, readerZoom + Number(target.dataset.step)));
+      render();
+      break;
+    case "toggle-reader-bookmark": {
+      const bookmarks = getReaderBookmarks(activeLessonId);
+      const previous = [...bookmarks];
+      state.lessonReader.bookmarks[activeLessonId] = bookmarks.includes(readerPageIndex)
+        ? bookmarks.filter((index) => index !== readerPageIndex)
+        : [...bookmarks, readerPageIndex].sort((a, b) => a - b);
+      if (!save()) {
+        state.lessonReader.bookmarks[activeLessonId] = previous;
+        break;
+      }
+      saveReaderPosition(activeLessonId, readerPageIndex);
+      render();
+      break;
+    }
+    case "toggle-reader-display": {
+      const preferences = getReaderPreferences();
+      const displayMode = preferences.displayMode === "single" ? "double" : "single";
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      if (lesson) readerPageIndex = normalizeReaderPageIndex(readerPageIndex, getLessonPages(lesson).length + 1, displayMode);
+      if (setReaderPreference("displayMode", displayMode)) saveReaderPosition(activeLessonId, readerPageIndex);
+      break;
+    }
+    case "toggle-reader-header":
+      setReaderPreference("showHeader", !getReaderPreferences().showHeader);
+      break;
+    case "toggle-reader-controls":
+      setReaderPreference("showControls", !getReaderPreferences().showControls);
+      break;
+    case "show-reader-tools":
+      setReaderPreferences({ showHeader: true, showControls: true });
+      break;
+    case "highlight-reader-selection":
+      if (addReaderAnnotation(getReaderSelection(), { color: target.dataset.color })) {
+        render();
+        notify("تم تظليل النص وحفظه محليًا.");
+      } else notify("حدد نصًا داخل صفحة الدرس أولًا.");
+      break;
+    case "comment-reader-selection":
+      openReaderCommentForm();
+      break;
+    case "copy-reader-selection":
+      copyReaderSelection();
+      break;
+    case "delete-reader-annotation":
+      removeReaderAnnotation(Number(target.dataset.pageIndex), target.dataset.annotationId);
+      break;
+    case "toggle-reader-fullscreen":
+      toggleReaderFullscreen();
+      break;
+    case "print-reader-page":
+      printLessonReader("page");
+      break;
+    case "print-reader-lesson":
+      printLessonReader("all");
+      break;
+    case "edit-lesson-pages": {
+      if (state.role !== "teacher") break;
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      if (!lesson) break;
+      const pages = ensureLessonPages(lesson);
+      readerMode = "edit";
+      readerPanel = "";
+      if (pages.length && readerPageIndex === 0) readerPageIndex = 1;
+      save(); render();
+      break;
+    }
+    case "open-book-builder": {
+      if (state.role !== "teacher") break;
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      if (!lesson) break;
+      ensureLessonBook(lesson);
+      bookBuilderTab = "identity";
+      bookBuilderSelectedNode = "";
+      readerMode = "book-builder";
+      save(); render();
+      break;
+    }
+    case "close-book-builder":
+      readerMode = "read";
+      render();
+      break;
+    case "book-builder-tab":
+      if (["identity", "preliminaries", "structure", "design", "print", "templates"].includes(target.dataset.tab)) {
+        bookBuilderTab = target.dataset.tab;
+        render();
+      }
+      break;
+    case "book-print-preview":
+      if (state.role !== "teacher") break;
+      readerMode = "book-preview";
+      render();
+      break;
+    case "close-book-preview":
+      readerMode = "book-builder";
+      render();
+      break;
+    case "book-add-node": {
+      if (state.role !== "teacher") break;
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      if (!lesson) break;
+      const added = addBookStructureNode(
+        lesson,
+        $("[data-book-node-type]")?.value,
+        $("#book-node-parent")?.value || "",
+        $("#book-node-title")?.value || "",
+      );
+      if (added) {
+        render();
+        notify("تمت إضافة العنصر إلى الهيكل.");
+      }
+      break;
+    }
+    case "book-select-node":
+      bookBuilderSelectedNode = target.dataset.nodeId || "";
+      render();
+      break;
+    case "book-delete-node": {
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      if (!lesson) break;
+      const node = ensureLessonBook(lesson).structure.find((item) => item.id === target.dataset.nodeId);
+      if (!node || !window.confirm(`حذف "${node.title}" وجميع العناصر التابعة له؟`)) break;
+      deleteBookStructureNode(lesson, node.id);
+      if (save()) {
+        render();
+        notify("تم حذف العنصر والارتباطات التابعة له.");
+      }
+      break;
+    }
+    case "remove-book-cover-image":
+      removeBookCoverImage(target.dataset.coverSide);
+      break;
+    case "apply-book-preset": {
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      if (lesson && applyBookPreset(lesson, target.dataset.templateId) && save()) {
+        render();
+        notify("تم تطبيق قالب التصميم.");
+      }
+      break;
+    }
+    case "save-book-template": {
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      if (lesson && saveBookTemplate(lesson, $("#book-template-name")?.value)) render();
+      break;
+    }
+    case "manage-lesson-fonts":
+      if (state.role === "teacher") openLessonFontManager();
+      break;
+    case "manage-lesson-images":
+      openLessonImageManager(id);
+      break;
+    case "rename-lesson":
+      if (state.role === "teacher") renameLessonModal(state.lessons.find((item) => item.id === id));
+      break;
+    case "copy-lesson-to-clipboard":
+      if (state.role === "teacher") copyLessonToClipboard(id);
+      break;
+    case "paste-lesson":
+      if (state.role === "teacher") pasteLessonFromClipboard();
+      break;
+    case "move-managed-image":
+      moveLessonManagedImage(target.dataset.pageId, Number(target.dataset.mediaIndex), Number(target.dataset.direction));
+      break;
+    case "compress-managed-image":
+      compressLessonManagedImage(target.dataset);
+      break;
+    case "delete-managed-image":
+      deleteLessonManagedImage(target.dataset);
+      break;
+    case "apply-saved-book-template": {
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      if (lesson && applySavedBookTemplate(lesson, target.dataset.templateId) && save()) {
+        render();
+        notify("تم تطبيق القالب المحفوظ.");
+      }
+      break;
+    }
+    case "delete-book-template": {
+      const template = state.bookTemplates.find((item) => item.id === target.dataset.templateId);
+      if (!template || !window.confirm(`حذف القالب "${template.name}"؟`)) break;
+      state.bookTemplates = state.bookTemplates.filter((item) => item.id !== template.id);
+      if (save()) {
+        render();
+        notify("تم حذف القالب.");
+      }
+      break;
+    }
+    case "close-lesson-editor":
+    case "preview-editor-page":
+      readerMode = "read";
+      save(); render();
+      break;
+    case "select-editor-page":
+      readerPageIndex = Number(target.dataset.pageIndex) + 1;
+      render();
+      break;
+    case "add-editor-page": {
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      if (!lesson || state.role !== "teacher") break;
+      const pages = ensureLessonPages(lesson);
+      const index = readerPageIndex === 0 ? 0 : Math.min(readerPageIndex, pages.length);
+      const pageType = target.dataset.pageType === "youtube" ? "youtube" : "content";
+      const page = {
+        id: createLessonPageId(lesson),
+        title: pageType === "youtube" ? "فيديو YouTube" : `صفحة ${index + 1}`,
+        ...(pageType === "youtube" ? { pageType, youtubeUrl: "", videoId: "" } : {}),
+        html: "",
+        text: "",
+        media: [],
+        layout: normalizeLessonPageLayout(),
+      };
+      pages.splice(index, 0, page);
+      const insertedReaderIndex = index + 1;
+      remapLessonReaderReferences(lesson.id, (pageIndex) => pageIndex === 0 ? 0 : pageIndex >= insertedReaderIndex ? pageIndex + 1 : pageIndex);
+      readerPageIndex = index + 1;
+      save(); render();
+      break;
+    }
+    case "move-editor-page": {
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      if (!lesson || state.role !== "teacher") break;
+      const pages = ensureLessonPages(lesson);
+      const index = Number(target.dataset.pageIndex);
+      const next = index + Number(target.dataset.direction);
+      if (index >= 0 && next >= 0 && index < pages.length && next < pages.length) {
+        [pages[index], pages[next]] = [pages[next], pages[index]];
+        remapLessonReaderReferences(lesson.id, (pageIndex) => {
+          if (pageIndex === 0) return 0;
+          const contentIndex = pageIndex - 1;
+          if (contentIndex === index) return next + 1;
+          if (index < next && contentIndex > index && contentIndex <= next) return pageIndex - 1;
+          if (index > next && contentIndex >= next && contentIndex < index) return pageIndex + 1;
+          return pageIndex;
+        });
+        if (readerPageIndex - 1 === index) readerPageIndex = next + 1;
+        else if (readerPageIndex - 1 === next) readerPageIndex = index + 1;
+        save(); render();
+      }
+      break;
+    }
+    case "delete-editor-page": {
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      if (!lesson || state.role !== "teacher") break;
+      const pages = ensureLessonPages(lesson);
+      const index = Number(target.dataset.pageIndex);
+      if (index < 0 || index >= pages.length || !window.confirm("حذف هذه الصفحة؟")) break;
+      pages.splice(index, 1);
+      const deletedReaderIndex = index + 1;
+      remapLessonReaderReferences(lesson.id, (pageIndex) => {
+        if (pageIndex === 0) return 0;
+        if (pageIndex === deletedReaderIndex) return null;
+        return pageIndex > deletedReaderIndex ? pageIndex - 1 : pageIndex;
+      });
+      readerPageIndex = pages.length ? Math.min(index + 1, pages.length) : 0;
+      const saved = save();
+      render();
+      if (saved) notify("تم حذف الصفحة.");
+      break;
+    }
+    case "remove-editor-media": {
+      if (state.role !== "teacher") break;
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const page = lesson?.pages?.[Number(target.dataset.pageIndex)];
+      const mediaIndex = Number(target.dataset.mediaIndex);
+      if (!page || mediaIndex < 0 || mediaIndex >= page.media.length) break;
+      page.media.splice(mediaIndex, 1);
+      save(); render();
+      break;
+    }
+    case "add-page-flashcard":
+      openLessonPageFlashcardForm(target.dataset.pageId);
+      break;
+    case "edit-page-flashcard":
+      openLessonPageFlashcardForm(target.dataset.pageId, target.dataset.cardId);
+      break;
+    case "delete-page-flashcard":
+      deleteLessonPageFlashcard(target.dataset.pageId, target.dataset.cardId);
+      break;
+    case "flip-page-flashcard": {
+      const card = target.closest(".page-flashcard");
+      if (!card) break;
+      const flipped = card.classList.toggle("is-flipped");
+      target.textContent = flipped ? "عرض النص" : "عرض الترجمة";
+      target.setAttribute("aria-pressed", String(flipped));
+      $(".page-flashcard-front", card)?.setAttribute("aria-hidden", String(flipped));
+      $(".page-flashcard-back", card)?.setAttribute("aria-hidden", String(!flipped));
+      break;
+    }
+    case "play-page-flashcard-audio": {
+      const audio = target.closest(".page-flashcard")?.querySelector("audio");
+      if (!audio) {
+        speakPageFlashcardText(target.dataset.flashcardText);
+        break;
+      }
+      audio.currentTime = 0;
+      audio.play().catch((error) => {
+        console.error("تعذر تشغيل صوت البطاقة:", error);
+        notify("تعذر تشغيل صوت البطاقة في هذا المتصفح.");
+      });
+      break;
+    }
+    case "speak-lesson-page": {
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const page = lesson && getLessonPages(lesson).find((item) => item.id === target.dataset.pageId);
+      if (!page || !page.textToSpeechEnabled) break;
+      const text = typeof page.text === "string"
+        ? page.text
+        : new DOMParser().parseFromString(sanitizeLessonEditorHtml(page.html), "text/html").body.textContent;
+      if (!text.trim()) {
+        notify("لا يوجد نص قابل للنطق في هذه الصفحة.");
+        break;
+      }
+      speakPageFlashcardText(text);
+      break;
+    }
+    case "add-page-matching":
+      openLessonPageMatchingForm(target.dataset.pageId);
+      break;
+    case "edit-page-matching":
+      openLessonPageMatchingForm(target.dataset.pageId, target.dataset.questionId);
+      break;
+    case "delete-page-matching":
+      deleteLessonPageMatching(target.dataset.pageId, target.dataset.questionId);
+      break;
+    case "shuffle-page-matching-editor":
+      shuffleLessonPageMatching(target.dataset.pageId, target.dataset.questionId);
+      break;
+    case "add-page-multiple-choice":
+      openLessonPageMultipleChoiceForm(target.dataset.pageId);
+      break;
+    case "edit-page-multiple-choice":
+      openLessonPageMultipleChoiceForm(target.dataset.pageId, target.dataset.questionId);
+      break;
+    case "delete-page-multiple-choice":
+      deleteLessonPageMultipleChoiceQuestion(target.dataset.pageId, target.dataset.questionId);
+      break;
+    case "add-page-multiple-choice-option":
+      addPageMultipleChoiceOption();
+      break;
+    case "remove-page-multiple-choice-option":
+      removePageMultipleChoiceOption(target);
+      break;
+    case "submit-page-multiple-choice":
+      submitLessonPageMultipleChoiceQuestion(target);
+      break;
+    case "withdraw-page-multiple-choice":
+      withdrawLessonPageMultipleChoiceResponse(target);
+      break;
+    case "add-page-writing-question":
+      openLessonPageWritingQuestionForm(target.dataset.pageId);
+      break;
+    case "edit-page-writing-question":
+      openLessonPageWritingQuestionForm(target.dataset.pageId, target.dataset.questionId);
+      break;
+    case "delete-page-writing-question":
+      deleteLessonPageWritingQuestion(target.dataset.pageId, target.dataset.questionId);
+      break;
+    case "check-page-writing-question":
+      checkLessonPageWritingAnswer(target);
+      break;
+    case "retry-page-writing-question":
+      retryLessonPageWritingQuestion(target);
+      break;
+    case "toggle-page-writing-hint":
+      toggleLessonPageWritingHint(target);
+      break;
+    case "add-matching-form-card":
+      addMatchingFormCard(target.dataset.side);
+      break;
+    case "remove-matching-form-card":
+      removeMatchingFormCard(target);
+      break;
+    case "matching-card": {
+      const question = target.closest(".page-matching-question");
+      if (!question || target.disabled || target.classList.contains("matched")) break;
+      const side = target.dataset.side;
+      const feedback = $(".page-matching-feedback", question);
+      if (side === "a") {
+        $$(".matching-card-a.is-selected", question).forEach((card) => card.classList.remove("is-selected"));
+        target.classList.add("is-selected");
+        question.dataset.selectedCardA = target.dataset.cardId;
+        if (feedback) feedback.textContent = "اختر البطاقة المناسبة من القسم B.";
+        break;
+      }
+      const selectedCardA = question.dataset.selectedCardA;
+      if (!selectedCardA) {
+        if (feedback) feedback.textContent = "اختر بطاقة من القسم A أولًا.";
+        break;
+      }
+      const selected = $$(".matching-card-a", question).find((card) => card.dataset.cardId === selectedCardA);
+      if (selected?.dataset.matchId === target.dataset.cardId) {
+        selected.classList.remove("is-selected");
+        selected.classList.add("matched");
+        target.classList.add("matched");
+        selected.disabled = true;
+        target.disabled = true;
+        question.dataset.selectedCardA = "";
+        const remaining = $$(".matching-card-a", question).filter((card) => !card.disabled).length;
+        if (feedback) feedback.textContent = remaining ? "إجابة صحيحة، تابع بقية البطاقات." : "أحسنت! أكملت سؤال المزاوجة.";
+      } else {
+        selected?.classList.remove("is-selected");
+        question.dataset.selectedCardA = "";
+        if (feedback) feedback.textContent = "هذه المطابقة غير صحيحة. حاول مرة أخرى.";
+      }
+      break;
+    }
+    case "shuffle-page-matching": {
+      const question = target.closest(".page-matching-question");
+      const list = $(".matching-card-list[data-side='b']", question);
+      if (!list) break;
+      const cards = $$(".matching-card", list);
+      for (let index = cards.length - 1; index > 0; index -= 1) {
+        const randomIndex = Math.floor(Math.random() * (index + 1));
+        [cards[index], cards[randomIndex]] = [cards[randomIndex], cards[index]];
+      }
+      if (cards.length > 1 && cards.every((card, index) => card === $$(".matching-card", list)[index])) {
+        cards.push(cards.shift());
+      }
+      cards.forEach((card) => list.append(card));
+      break;
+    }
+    case "trigger-editor-image":
+      $("#lesson-page-image")?.click();
+      break;
+    case "trigger-rich-editor-image":
+      rememberEditorSelection();
+      $("#lesson-rich-image")?.click();
+      break;
+    case "editor-command":
+      applyEditorCommand(target.dataset.command);
+      break;
+    case "editor-margin-note":
+      openEditorMarginNoteForm();
+      break;
+    case "delete-editor-margin-note":
+      deleteEditorMarginNote();
+      break;
+    case "editor-insert-table":
+      insertEditorTable();
+      break;
+    case "editor-table":
+      modifyEditorTable(target.dataset.tableAction);
+      break;
+    case "editor-image-align":
+      applyEditorImageAlignment(target.dataset.alignment);
+      break;
+    case "editor-insert-symbol":
+      insertEditorSymbol(target.dataset.symbol);
+      break;
+    case "insert-editor-pinterest": {
+      if (state.role !== "teacher" || readerMode !== "edit") break;
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const page = lesson && getLessonPages(lesson).find((item) => item.id === $(".lesson-editor-content")?.dataset.pageId);
+      const media = pinterestMedia($(".editor-pinterest-url")?.value.trim());
+      if (!page) break;
+      if (!media) {
+        notify("أدخل رابط منشور Pinterest يحتوي على رقم المنشور، أو رابط صورة من i.pinimg.com.");
+        break;
+      }
+      const item = { id: createLessonMediaId(page, "pinterest"), ...media };
+      page.media.push(item);
+      if (!save()) {
+        page.media.pop();
+        break;
+      }
+      render();
+      notify(media.type === "pinterest-image"
+        ? "تمت إضافة صورة Pinterest إلى الصفحة."
+        : "تمت إضافة محتوى Pinterest إلى الصفحة.");
+      break;
+    }
+    case "new-lesson": newLessonModal(); break;
+    case "edit-lesson": newLessonModal(state.lessons.find((item) => item.id === id)); break;
+    case "duplicate-lesson": {
+      const lesson = state.lessons.find((item) => item.id === id);
+      if (lesson) newLessonModal(lesson, true);
+      break;
+    }
+    case "toggle-lesson-visibility": {
+      if (state.role !== "teacher") break;
+      const lesson = state.lessons.find((item) => item.id === id);
+      if (lesson) {
+        const wasHidden = lesson.hidden;
+        const previousVisibility = lesson.visibility;
+        const shouldDisable = !(lesson.hidden || lesson.visibility === "draft");
+        lesson.hidden = shouldDisable;
+        lesson.visibility = shouldDisable ? "draft" : "published";
+        if (!save()) {
+          lesson.hidden = wasHidden;
+          lesson.visibility = previousVisibility;
+          break;
+        }
+        render();
+        notify(shouldDisable ? "تم تعطيل الدرس وإخفاؤه عن الطلاب." : "تم تفعيل الدرس وإظهاره للطلاب.");
+      }
+      break;
+    }
+    case "new-task": newTaskModal(target.dataset.kind); break;
+    case "edit-task": {
+      const key = target.dataset.kind === "exam" ? "exams" : "homework";
+      newTaskModal(target.dataset.kind, state[key].find((item) => item.id === id));
+      break;
+    }
+    case "duplicate-task": {
+      const key = target.dataset.kind === "exam" ? "exams" : "homework";
+      const task = state[key].find((item) => item.id === id);
+      if (task) newTaskModal(target.dataset.kind, task, true);
+      break;
+    }
+    case "add-assignment-option": addAssignmentOption(); break;
+    case "remove-assignment-option": removeAssignmentOption(target); break;
+    case "add-assignment-pair": addAssignmentPair(); break;
+    case "remove-assignment-pair": removeAssignmentPair(target); break;
+    case "shuffle-assignment-matching": shuffleAssignmentMatching(target); break;
+    case "toggle-assignment-hint": {
+      const hint = document.getElementById(target.getAttribute("aria-controls"));
+      if (hint) {
+        hint.hidden = !hint.hidden;
+        target.setAttribute("aria-expanded", String(!hint.hidden));
+        target.textContent = hint.hidden ? "عرض التلميح" : "إخفاء التلميح";
+      }
+      break;
+    }
+    case "start-task-recording": startTaskRecording(target); break;
+    case "stop-task-recording": stopTaskRecording(); break;
+    case "clear-task-recording": clearTaskRecording(target); break;
+    case "withdraw-task-response": withdrawTaskResponse(id); break;
+    case "open-settings":
+      state.page = "settings";
+      state.settingsArea = target.dataset.area;
+      state.settingsCategory = "";
+      save(); render();
+      break;
+    case "new-student": newStudentModal(); break;
+    case "edit-student": editStudentModal(id); break;
+    case "edit-cloud-class": editCloudClass(id); break;
+    case "delete-cloud-class":
+      if (window.confirm("حذف هذا الفصل؟ سيُرفض الحذف إذا كان الفصل مستخدمًا في درس أو نشاط.")) {
+        cloudflareDeleteClass(id).then(() => { render(); notify("تم حذف الفصل."); })
+          .catch((error) => notify(error.message || "تعذر حذف الفصل."));
+      }
+      break;
+    case "view-cloud-student-activity": viewCloudStudentActivity(id); break;
+    case "edit-cloud-course": editCloudCourse(id); break;
+    case "edit-cloud-lesson": editCloudLesson(id); break;
+    case "edit-cloud-activity": editCloudActivity(id); break;
+    case "add-cloud-question": addCloudQuestion(id); break;
+    case "view-cloud-submissions": viewCloudSubmissions(id); break;
+    case "review-cloud-submission": reviewCloudSubmission(id); break;
+    case "view-own-submission": viewOwnSubmission(id); break;
+    case "view-cloud-lesson": viewCloudLesson(id); break;
+    case "solve-cloud-activity": solveCloudActivity(id); break;
+    case "speak-cloud-lesson":
+      speakPageFlashcardText($("#cloud-lesson-reader")?.innerText || "");
+      break;
+    case "speak-cloud-word":
+      speakPageFlashcardText(target.dataset.word || "");
+      break;
+    case "complete-cloud-lesson": {
+      target.disabled = true;
+      cloudflareSaveLessonProgress(id, 100, 0, "completed")
+        .then(() => {
+          const label = $("#cloud-lesson-progress-label");
+          if (label) label.textContent = "التقدم: 100% · مكتمل";
+          target.textContent = "مكتمل";
+          notify("تم تسجيل إكمال الدرس.");
+        })
+        .catch((error) => {
+          target.disabled = false;
+          notify(error.message || "تعذر تسجيل إكمال الدرس.");
+        });
+      break;
+    }
+    case "copy-cloud-media-link": {
+      const mediaUrl = `${ITQAN_API_URL}/api/media/${encodeURIComponent(id)}`;
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(mediaUrl)
+          .then(() => notify("تم نسخ رابط الوسيط."))
+          .catch(() => window.prompt("انسخ رابط الوسيط:", mediaUrl));
+      } else {
+        window.prompt("انسخ رابط الوسيط:", mediaUrl);
+      }
+      break;
+    }
+    case "replace-cloud-media":
+      openModal("استبدال ملف الوسائط", `<form><div class="field"><label>الملف البديل</label><input name="file" type="file" required></div><div class="form-actions"><button class="button" type="submit">استبدال الملف</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (data) => {
+        const file = data.get("file");
+        try {
+          await cloudflareReplaceMedia(id, file);
+          closeModal();
+          render();
+          notify("تم استبدال ملف الوسائط.");
+        } catch (error) {
+          notify(error.message || "تعذر استبدال الملف.");
+        }
+      });
+      break;
+    case "delete-cloud-media":
+      if (window.confirm("حذف هذا الملف من التخزين السحابي؟")) {
+        cloudflareDeleteMedia(id).then(() => { render(); notify("تم حذف الملف."); })
+          .catch((error) => notify(error.message || "تعذر حذف الملف."));
+      }
+      break;
+    case "new-question": editQuestionModal(); break;
+    case "edit-question": editQuestionModal(state.questions.find((item) => item.id === id)); break;
+    case "duplicate-question": {
+      const question = state.questions.find((item) => item.id === id);
+      if (question) {
+        const previous = [...state.questions];
+        state.questions.splice(state.questions.indexOf(question) + 1, 0, { ...question, id: `question-${Date.now()}`, code: createQuestionCode() });
+        if (!save()) {
+          state.questions = previous;
+          break;
+        }
+        render(); notify("تم نسخ السؤال.");
+      }
+      break;
+    }
+    case "delete-question":
+      if (window.confirm("حذف هذا السؤال من بنك الأسئلة؟")) {
+        const question = state.questions.find((item) => item.id === id);
+        const previousQuestions = [...state.questions];
+        const previousLessonCodes = state.lessons.map((lesson) => [lesson, Array.isArray(lesson.questionCodes) ? [...lesson.questionCodes] : null]);
+        const previousResponses = { ...state.lessonLearning.responses };
+        state.lessons.forEach((lesson) => {
+          if (question && Array.isArray(lesson.questionCodes)) {
+            lesson.questionCodes = lesson.questionCodes.filter((code) => code !== question.code);
+          }
+        });
+        if (question) {
+          Object.keys(state.lessonLearning.responses).forEach((key) => {
+            if (key.endsWith(`:${question.code}`)) delete state.lessonLearning.responses[key];
+          });
+        }
+        state.questions = state.questions.filter((item) => item.id !== id);
+        if (!save()) {
+          state.questions = previousQuestions;
+          previousLessonCodes.forEach(([lesson, codes]) => {
+            if (codes) lesson.questionCodes = codes;
+            else delete lesson.questionCodes;
+          });
+          state.lessonLearning.responses = previousResponses;
+          break;
+        }
+        render(); notify("تم حذف السؤال.");
+      }
+      break;
+    case "move-question-up":
+    case "move-question-down": {
+      const index = state.questions.findIndex((item) => item.id === id);
+      const next = index + (target.dataset.action === "move-question-up" ? -1 : 1);
+      if (index >= 0 && next >= 0 && next < state.questions.length) {
+        [state.questions[index], state.questions[next]] = [state.questions[next], state.questions[index]];
+        save(); render();
+      }
+      break;
+    }
+    case "import-questions": $("#question-import").click(); break;
+    case "export-questions": exportQuestions(); break;
+    case "export-local-backup":
+      exportItqanLocalBackup();
+      notify("تم تنزيل النسخة الاحتياطية الأصلية من المتصفح.");
+      break;
+    case "sync-local-cloud":
+      if (!window.confirm("هل تريد نسخ بيانات المنصة المحلية إلى Cloudflare؟ لن تُحذف النسخة الأصلية من المتصفح.")) break;
+      syncItqanLocalStateToCloud()
+        .then((result) => {
+          const credentialText = (result.credentials || [])
+            .map((item) => `${item.name}\t${item.loginCode}`)
+            .join("\n");
+          if (credentialText) {
+            const blob = new Blob([`الاسم\tرمز الدخول\n${credentialText}`], { type: "text/plain;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = `itqan-student-codes-${todayISO()}.txt`;
+            document.body.append(link);
+            link.click();
+            link.remove();
+            URL.revokeObjectURL(url);
+          }
+          notify(`تم ترحيل ${result.migrated?.students || 0} طلاب و${result.migrated?.lessons || 0} دروس و${result.migrated?.activities || 0} أنشطة.`);
+        })
+        .catch((error) => notify(error.message || "تعذر ترحيل بيانات المنصة."));
+      break;
+    case "view-lesson": {
+      const lesson = state.lessons.find((item) => item.id === id);
+      if (lesson && (state.role === "teacher" || getLessonStatus(lesson) === "published")) {
+        lessonReturnPage = state.page;
+        activeLessonId = lesson.id;
+        readerMode = "read";
+        readerPageIndex = getSavedReaderPosition(lesson, getLessonPages(lesson).length + 1);
+        readerZoom = 100;
+        readerPanel = "";
+        render(); window.scrollTo(0, 0);
+      } else if (lesson) notify("هذا الدرس غير متاح حاليًا.");
+      break;
+    }
+    case "delete-lesson":
+      if (window.confirm("حذف هذا الدرس؟")) {
+        state.lessons = state.lessons.filter((item) => item.id !== id);
+        delete state.lessonReader.bookmarks[id];
+        delete state.lessonReader.notes[id];
+        delete state.lessonReader.positions[id];
+        save(); render(); notify("تم حذف الدرس.");
+      }
+      break;
+    case "delete-task": deleteTask(target.dataset.kind, id); break;
+    case "toggle-task-visibility": {
+      const key = target.dataset.kind === "exam" ? "exams" : "homework";
+      const task = state[key].find((item) => item.id === id);
+      if (task) {
+        task.hidden = !task.hidden;
+        save(); render(); notify(task.hidden ? "تم إخفاء العنصر عن الطلاب." : "أصبح العنصر ظاهرًا للطلاب.");
+      }
+      break;
+    }
+    case "redo-task": {
+      const key = target.dataset.kind === "exam" ? "exams" : "homework";
+      const previous = state[key].find((item) => item.id === id);
+      if (previous) {
+        state[key].unshift({ ...previous, id: `${target.dataset.kind}-${Date.now()}`, date: todayISO(), startAt: "", endAt: "", hidden: false });
+        save(); render(); notify("أُعيد نشر العنصر ضمن عناصر اليوم.");
+      }
+      break;
+    }
+    case "solve-task": solveTaskModal((target.dataset.kind === "exam" ? state.exams : state.homework).find((item) => item.id === id), target.dataset.kind); break;
+    case "clear-history":
+      if (window.confirm("حذف سجل التسليمات لهذا العنصر؟")) {
+        state.completions[id] = []; delete state.submissions[id]; save(); render(); notify("تم حذف السجل.");
+      }
+      break;
+    case "read-notifications":
+      state.notifications.forEach((item) => { item.read = true; });
+      save();
+      cloudflareReadNotifications().catch(() => {});
+      renderNotifications();
+      break;
+    case "no-link": notify("لم تتم إضافة الرابط أو الملف بعد."); break;
+    case "add-report-item":
+      openReportItemModal(target.dataset.category);
+      break;
+    case "remove-report-item":
+      removeReportItem(target.dataset.category, target.dataset.itemId);
+      break;
+    case "adjust-report-score": {
+      if (state.role !== "teacher") break;
+      const scores = state.scores[state.currentStudentId];
+      const index = Number(target.dataset.scoreIndex);
+      const delta = Number(target.dataset.delta);
+      const categoryKey = target.dataset.category;
+      if (!scores || !REPORT_CATEGORIES.some((category) => category.key === categoryKey) || !Number.isInteger(index) || ![-1, 1].includes(delta) || index < 0 || index >= scores.length) break;
+      const previousScore = Number(scores[index] || 0);
+      const nextScore = Math.max(0, Math.min(getReportMaxScore(categoryKey), previousScore + delta));
+      if (nextScore === previousScore) break;
+      scores[index] = nextScore;
+      if (!save()) {
+        scores[index] = previousScore;
+        break;
+      }
+      render();
+      notify(delta > 0 ? "تمت إضافة درجة." : "تم خصم درجة.");
+      break;
+    }
+    case "print-report": window.print(); break;
+    case "export-cloud-grades":
+      cloudflareExportGrades().then(() => notify("تم تنزيل ملف النتائج CSV."))
+        .catch((error) => notify(error.message || "تعذر تصدير النتائج."));
+      break;
+    case "delete-student": deleteStudent(id); break;
+    case "close-modal": closeModal(); break;
+  }
+});
+

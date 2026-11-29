@@ -1,0 +1,13 @@
+name = "itgan-api"
+main = "src/worker.js"
+compatibility_date = "2026-11-28"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "itqan_db"
+database_id = "6695b8cf-be64-42d1-9390-7c3b56bbdb58"
+remote = true
+
+[[r2_buckets]]
+binding = "itqan_media"
+bucket_name = "itqan-media"
