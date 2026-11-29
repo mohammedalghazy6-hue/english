@@ -232,6 +232,33 @@ async function cloudflareCourses() {
   return itqanApi("/api/courses", { method: "GET" });
 }
 
+async function cloudflareBooks() {
+  return itqanApi("/api/books", { method: "GET" });
+}
+
+async function cloudflareCreateBook(book) {
+  return itqanApi("/api/books", { method: "POST", body: JSON.stringify(book) });
+}
+
+async function cloudflareUpdateBook(id, changes) {
+  return itqanApi(`/api/books/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(changes),
+  });
+}
+
+async function cloudflareDeleteBook(id) {
+  return itqanApi(`/api/books/${encodeURIComponent(id)}`, { method: "DELETE", body: "{}" });
+}
+
+async function cloudflareDeleteCourse(id) {
+  return itqanApi(`/api/courses/${encodeURIComponent(id)}`, { method: "DELETE", body: "{}" });
+}
+
+async function cloudflareDeleteLesson(id) {
+  return itqanApi(`/api/lessons/${encodeURIComponent(id)}`, { method: "DELETE", body: "{}" });
+}
+
 async function cloudflareCreateCourse(course) {
   return itqanApi("/api/courses", { method: "POST", body: JSON.stringify(course) });
 }

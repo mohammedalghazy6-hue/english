@@ -34,22 +34,33 @@ function renderCloudLessonCards(lessons) {
   }).join("")}</div>`;
 }
 
-function renderCloudCourseCatalog(courses, lessons, isTeacher) {
+function renderCloudCourseCatalog(courses, lessons, isTeacher, books = []) {
   if (isTeacher) {
-    return `<div class="panel-header"><div><h2>الوحدات التعليمية</h2><p>يمكن تعديل ترتيب كل وحدة من إعدادات إدارة المحتوى.</p></div><button class="button small" data-page="settings">إدارة المحتوى</button></div>
+    return `<div class="panel-header"><div><h2>الكتب والوحدات التعليمية</h2><p>أدر الكتب والوحدات والدروس من إعدادات إدارة المحتوى.</p></div><button class="button small" data-page="settings">إدارة المحتوى</button></div>
+      ${books.length ? `<div class="student-list">${books.map((book) => `<div class="student-row"><div>${book.cover_path ? `<img src="${escapeHTML(book.cover_path)}" alt="" style="width:48px;height:64px;object-fit:cover;border-radius:6px">` : ""}<div><strong>${escapeHTML(book.name)}</strong><span>${escapeHTML(book.stage || "جميع المراحل")} · ${escapeHTML(book.level || "جميع المستويات")} · ${Number(book.unit_count || 0)} وحدات</span></div></div></div>`).join("")}</div>` : ""}
       ${courses.length
         ? `<div class="student-list">${courses.map((course) => `<div class="student-row"><div><strong>${escapeHTML(course.name)}</strong><span>${escapeHTML(course.status)} · ترتيب ${Number(course.sort_order || 0)}${course.description ? ` · ${escapeHTML(course.description)}` : ""}</span></div><button class="button small secondary" data-action="edit-cloud-course" data-id="${escapeHTML(course.id)}">تعديل الوحدة</button></div>`).join("")}</div>`
         : `<div class="empty-state">لم تُنشأ وحدات بعد.</div>`}`;
   }
   const courseIds = new Set(courses.map((course) => course.id));
-  const catalog = courses.map((course) => {
+  const catalog = books.map((book) => {
+    const bookCourses = courses.filter((course) => course.book_id === book.id);
+    if (!bookCourses.length) return "";
+    const units = bookCourses.map((course) => {
+      const courseLessons = lessons.filter((lesson) => lesson.course_id === course.id);
+      return `<section class="section-block"><div class="panel-header"><div><h2>${course.cover_path ? `<img src="${escapeHTML(course.cover_path)}" alt="" style="width:42px;height:56px;object-fit:cover;border-radius:6px;margin-inline-end:8px">` : ""}${escapeHTML(course.name)}</h2>${course.description ? `<p>${escapeHTML(course.description)}</p>` : ""}</div></div>${renderCloudLessonCards(courseLessons)}</section>`;
+    }).join("");
+    return `<section class="section-block"><div class="panel-header"><div><h2>${book.cover_path ? `<img src="${escapeHTML(book.cover_path)}" alt="" style="width:58px;height:76px;object-fit:cover;border-radius:8px;margin-inline-end:10px">` : ""}${escapeHTML(book.name)}</h2><p>${escapeHTML(book.stage || "جميع المراحل")} · ${escapeHTML(book.level || "جميع المستويات")}</p></div></div>${units}</section>`;
+  }).join("");
+  const ungroupedCourses = courses.filter((course) => !course.book_id);
+  const ungroupedLessons = lessons.filter((lesson) => !lesson.course_id || !courseIds.has(lesson.course_id));
+  const ungroupedCatalog = ungroupedCourses.map((course) => {
     const courseLessons = lessons.filter((lesson) => lesson.course_id === course.id);
     return `<section class="section-block"><div class="panel-header"><div><h2>${escapeHTML(course.name)}</h2>${course.description ? `<p>${escapeHTML(course.description)}</p>` : ""}</div></div>${renderCloudLessonCards(courseLessons)}</section>`;
   }).join("");
-  const ungroupedLessons = lessons.filter((lesson) => !lesson.course_id || !courseIds.has(lesson.course_id));
-  return `${catalog}${ungroupedLessons.length
+  return `${catalog}${ungroupedCatalog}${ungroupedLessons.length
     ? `<section class="section-block"><div class="panel-header"><h2>دروس أخرى</h2></div>${renderCloudLessonCards(ungroupedLessons)}</section>`
-    : ""}${catalog || ungroupedLessons.length
+    : ""}${catalog || ungroupedCatalog || ungroupedLessons.length
       ? ""
       : `<div class="empty-state">لا توجد دورات أو دروس منشورة متاحة حاليًا.</div>`}`;
 }
@@ -171,13 +182,14 @@ function render() {
       });
   }
   if (state.sessionActive && state.page === "courses") {
-    Promise.all([cloudflareCourses(), cloudflareLessons()])
-      .then(([courseResult, lessonResult]) => {
+    Promise.all([cloudflareCourses(), cloudflareLessons(), cloudflareBooks()])
+      .then(([courseResult, lessonResult, bookResult]) => {
         const panel = $("#cloud-course-catalog");
         if (panel) panel.innerHTML = renderCloudCourseCatalog(
           courseResult.courses || [],
           lessonResult.lessons || [],
           state.role === "teacher",
+          bookResult.books || [],
         );
       })
       .catch((error) => {
@@ -294,8 +306,8 @@ function render() {
       });
   }
   if (state.sessionActive && state.role === "teacher" && state.page === "settings") {
-    Promise.all([cloudflareStudents(), cloudflareClasses(), cloudflareLessons(), cloudflareActivities(), cloudflareMedia(), cloudflareCourses()])
-      .then(([studentResult, classResult, lessonResult, activityResult, mediaResult, courseResult]) => {
+    Promise.all([cloudflareStudents(), cloudflareClasses(), cloudflareLessons(), cloudflareActivities(), cloudflareMedia(), cloudflareCourses(), cloudflareBooks()])
+      .then(([studentResult, classResult, lessonResult, activityResult, mediaResult, courseResult, bookResult]) => {
         const select = $("#cloud-class-students");
         const list = $("#cloud-class-list");
         const students = studentResult.students || [];
@@ -303,6 +315,17 @@ function render() {
         const lessons = lessonResult.lessons || [];
         const activities = activityResult.activities || [];
         const courses = courseResult.courses || [];
+        const books = bookResult.books || [];
+        const bookOptions = books.map((book) =>
+          `<option value="${escapeHTML(book.id)}">${escapeHTML(book.name)}</option>`).join("");
+        const cloudBookSelect = $("#cloud-course-book");
+        if (cloudBookSelect) cloudBookSelect.innerHTML = `<option value="">دون كتاب</option>${bookOptions}`;
+        const bookList = $("#cloud-book-list");
+        if (bookList) {
+          bookList.innerHTML = books.map((book) =>
+            `<div class="student-row"><div>${book.cover_path ? `<img src="${escapeHTML(book.cover_path)}" alt="" style="width:48px;height:64px;object-fit:cover;border-radius:6px">` : ""}<div><strong>${escapeHTML(book.name)}</strong><span>${escapeHTML(book.status)} · ${escapeHTML(book.stage || "جميع المراحل")} · ${escapeHTML(book.level || "جميع المستويات")} · ${Number(book.unit_count || 0)} وحدات</span></div></div><div class="card-actions"><button class="button small secondary" data-action="edit-cloud-book" data-id="${escapeHTML(book.id)}">تعديل</button><button class="button small danger" data-action="delete-cloud-book" data-id="${escapeHTML(book.id)}">حذف</button></div></div>`).join("")
+            || `<span class="help-text">لم تُنشأ كتب بعد.</span>`;
+        }
         const lessonOptions = lessons.map((lesson) =>
           `<option value="${escapeHTML(lesson.id)}">${escapeHTML(lesson.name)}</option>`).join("");
         const classOptions = classes.map((item) =>
@@ -345,13 +368,13 @@ function render() {
         if (lessonList) {
           const courseNames = new Map(courses.map((course) => [course.id, course.name]));
           lessonList.innerHTML = lessons.map((lesson) =>
-            `<div class="student-row"><div><strong>${escapeHTML(lesson.name)}</strong><span>${escapeHTML(lesson.status)} · ترتيب ${Number(lesson.sort_order || 0)}${lesson.course_id ? ` · ${escapeHTML(courseNames.get(lesson.course_id) || "وحدة")}` : ""}${lesson.description ? ` · ${escapeHTML(lesson.description)}` : ""}</span></div><div class="card-actions"><button class="button small secondary" data-action="edit-cloud-lesson" data-id="${escapeHTML(lesson.id)}">تعديل</button></div></div>`).join("")
+            `<div class="student-row"><div><strong>${escapeHTML(lesson.name)}</strong><span>${escapeHTML(lesson.status)} · ترتيب ${Number(lesson.sort_order || 0)}${lesson.course_id ? ` · ${escapeHTML(courseNames.get(lesson.course_id) || "وحدة")}` : ""}${lesson.stage ? ` · ${escapeHTML(lesson.stage)}` : ""}${lesson.level ? ` · ${escapeHTML(lesson.level)}` : ""}${lesson.description ? ` · ${escapeHTML(lesson.description)}` : ""}</span></div><div class="card-actions"><button class="button small secondary" data-action="edit-cloud-lesson" data-id="${escapeHTML(lesson.id)}">تعديل</button><button class="button small danger" data-action="delete-cloud-lesson" data-id="${escapeHTML(lesson.id)}">حذف</button></div></div>`).join("")
             || `<span class="help-text">لا توجد دروس سحابية.</span>`;
         }
         const courseList = $("#cloud-course-list");
         if (courseList) {
           courseList.innerHTML = courses.map((course) =>
-            `<div class="student-row"><div><strong>${escapeHTML(course.name)}</strong><span>${escapeHTML(course.status)} · ترتيب ${Number(course.sort_order || 0)}${course.description ? ` · ${escapeHTML(course.description)}` : ""}</span></div><div class="card-actions"><button class="button small secondary" data-action="edit-cloud-course" data-id="${escapeHTML(course.id)}">تعديل الوحدة</button></div></div>`).join("")
+            `<div class="student-row"><div><strong>${escapeHTML(course.name)}</strong><span>${escapeHTML(course.status)} · ترتيب ${Number(course.sort_order || 0)}${course.stage ? ` · ${escapeHTML(course.stage)}` : ""}${course.level ? ` · ${escapeHTML(course.level)}` : ""}${course.description ? ` · ${escapeHTML(course.description)}` : ""}</span></div><div class="card-actions"><button class="button small secondary" data-action="edit-cloud-course" data-id="${escapeHTML(course.id)}">تعديل الوحدة</button><button class="button small danger" data-action="delete-cloud-course" data-id="${escapeHTML(course.id)}">حذف</button></div></div>`).join("")
             || `<span class="help-text">لا توجد وحدات تعليمية.</span>`;
         }
         const activityList = $("#cloud-activity-list");
@@ -429,15 +452,57 @@ async function editCloudClass(id) {
   }
 }
 
+async function editCloudBook(id) {
+  try {
+    const { books } = await cloudflareBooks();
+    const book = books.find((item) => item.id === id);
+    if (!book) throw new Error("الكتاب غير موجود.");
+    const covers = Array.from({ length: 25 }, (_, i) => {
+      const path = `assets/book cover/book (${i + 1}).jpg`;
+      return `<option value="${path}" ${book.cover_path === path ? "selected" : ""}>غلاف ${i + 1}</option>`;
+    }).join("");
+    openModal("تعديل الكتاب", `<form><div class="field"><label>اسم الكتاب</label><input name="name" value="${escapeHTML(book.name)}" maxlength="120" required></div><div class="field"><label>غلاف الكتاب</label><select name="coverPath">${covers}</select></div><div class="field"><label>عدد الوحدات</label><input name="unitCount" type="number" min="0" max="100" value="${Number(book.unit_count || 0)}"></div><div class="field"><label>المرحلة</label><select name="stage"><option value="" ${!book.stage ? "selected" : ""}>جميع المراحل</option><option ${book.stage === "المرحلة الابتدائية" ? "selected" : ""}>المرحلة الابتدائية</option><option ${book.stage === "المرحلة المتوسطة" ? "selected" : ""}>المرحلة المتوسطة</option><option ${book.stage === "المرحلة الثانوية" ? "selected" : ""}>المرحلة الثانوية</option></select></div><div class="field"><label>المستوى</label><select name="level"><option value="" ${!book.level ? "selected" : ""}>جميع المستويات</option><option ${book.level === "المستوى الأول" ? "selected" : ""}>المستوى الأول</option><option ${book.level === "المستوى الثاني" ? "selected" : ""}>المستوى الثاني</option><option ${book.level === "المستوى الثالث" ? "selected" : ""}>المستوى الثالث</option><option ${book.level === "المستوى الرابع" ? "selected" : ""}>المستوى الرابع</option></select></div><div class="field"><label>الترتيب</label><input name="sortOrder" type="number" min="0" max="10000" value="${Number(book.sort_order || 0)}"></div><div class="field"><label>الحالة</label><select name="status"><option value="draft" ${book.status === "draft" ? "selected" : ""}>مسودة</option><option value="published" ${book.status === "published" ? "selected" : ""}>منشور</option><option value="archived" ${book.status === "archived" ? "selected" : ""}>مؤرشف</option></select></div><div class="field full"><label>الوصف</label><textarea name="description" maxlength="2000">${escapeHTML(book.description || "")}</textarea></div><div class="form-actions"><button class="button" type="submit">حفظ</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (data) => {
+      try {
+        await cloudflareUpdateBook(id, {
+          name: String(data.get("name") || "").trim(),
+          description: String(data.get("description") || ""),
+          coverPath: String(data.get("coverPath") || ""),
+          unitCount: Number(data.get("unitCount")),
+          stage: String(data.get("stage") || ""),
+          level: String(data.get("level") || ""),
+          status: String(data.get("status")),
+          sortOrder: Number(data.get("sortOrder")),
+        });
+        closeModal(); render(); notify("تم تحديث الكتاب.");
+      } catch (error) {
+        notify(error.message || "تعذر تحديث الكتاب.");
+      }
+    });
+  } catch (error) {
+    notify(error.message || "تعذر تحميل الكتاب.");
+  }
+}
+
 async function editCloudCourse(id) {
   try {
-    const { courses } = await cloudflareCourses();
+    const [courseResult, bookResult] = await Promise.all([cloudflareCourses(), cloudflareBooks()]);
+    const { courses } = courseResult;
+    const books = bookResult.books || [];
     const course = courses.find((item) => item.id === id);
     if (!course) throw new Error("الوحدة غير موجودة.");
-    openModal("تعديل الوحدة التعليمية", `<form><div class="field"><label>اسم الوحدة</label><input name="name" value="${escapeHTML(course.name)}" maxlength="120" required></div><div class="field"><label>الترتيب</label><input name="sortOrder" type="number" min="0" max="10000" value="${Number(course.sort_order || 0)}"></div><div class="field"><label>الوصف</label><textarea name="description" maxlength="2000">${escapeHTML(course.description || "")}</textarea></div><div class="field"><label>الحالة</label><select name="status"><option value="draft" ${course.status === "draft" ? "selected" : ""}>مسودة</option><option value="published" ${course.status === "published" ? "selected" : ""}>منشورة</option><option value="archived" ${course.status === "archived" ? "selected" : ""}>مؤرشفة</option></select></div><div class="form-actions"><button class="button" type="submit">حفظ</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (data) => {
+    const bookOptions = books.map((book) => `<option value="${escapeHTML(book.id)}" ${book.id === course.book_id ? "selected" : ""}>${escapeHTML(book.name)}</option>`).join("");
+    const covers = Array.from({ length: 25 }, (_, i) => {
+      const path = `assets/book cover/book (${i + 1}).jpg`;
+      return `<option value="${path}" ${course.cover_path === path ? "selected" : ""}>غلاف ${i + 1}</option>`;
+    }).join("");
+    openModal("تعديل الوحدة التعليمية", `<form><div class="field"><label>اسم الوحدة</label><input name="name" value="${escapeHTML(course.name)}" maxlength="120" required></div><div class="field"><label>الكتاب</label><select name="bookId"><option value="" ${!course.book_id ? "selected" : ""}>دون كتاب</option>${bookOptions}</select></div><div class="field"><label>غلاف الوحدة</label><select name="coverPath"><option value="" ${!course.cover_path ? "selected" : ""}>بدون غلاف</option>${covers}</select></div><div class="field"><label>المرحلة</label><select name="stage"><option value="" ${!course.stage ? "selected" : ""}>جميع المراحل</option><option ${course.stage === "المرحلة الابتدائية" ? "selected" : ""}>المرحلة الابتدائية</option><option ${course.stage === "المرحلة المتوسطة" ? "selected" : ""}>المرحلة المتوسطة</option><option ${course.stage === "المرحلة الثانوية" ? "selected" : ""}>المرحلة الثانوية</option></select></div><div class="field"><label>المستوى</label><select name="level"><option value="" ${!course.level ? "selected" : ""}>جميع المستويات</option><option ${course.level === "المستوى الأول" ? "selected" : ""}>المستوى الأول</option><option ${course.level === "المستوى الثاني" ? "selected" : ""}>المستوى الثاني</option><option ${course.level === "المستوى الثالث" ? "selected" : ""}>المستوى الثالث</option><option ${course.level === "المستوى الرابع" ? "selected" : ""}>المستوى الرابع</option></select></div><div class="field"><label>الترتيب</label><input name="sortOrder" type="number" min="0" max="10000" value="${Number(course.sort_order || 0)}"></div><div class="field"><label>الوصف</label><textarea name="description" maxlength="2000">${escapeHTML(course.description || "")}</textarea></div><div class="field"><label>الحالة</label><select name="status"><option value="draft" ${course.status === "draft" ? "selected" : ""}>مسودة</option><option value="published" ${course.status === "published" ? "selected" : ""}>منشورة</option><option value="archived" ${course.status === "archived" ? "selected" : ""}>مؤرشفة</option></select></div><div class="form-actions"><button class="button" type="submit">حفظ</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (data) => {
       try {
         await cloudflareUpdateCourse(id, {
           name: String(data.get("name") || "").trim(),
+          bookId: String(data.get("bookId") || ""),
+          coverPath: String(data.get("coverPath") || ""),
+          stage: String(data.get("stage") || ""),
+          level: String(data.get("level") || ""),
           description: String(data.get("description") || ""),
           status: String(data.get("status")),
           sortOrder: Number(data.get("sortOrder")),
@@ -476,11 +541,18 @@ async function editCloudLesson(id) {
     const externalResources = (result.resources || [])
       .filter((resource) => ["link", "video"].includes(resource.resource_type))
       .map((resource) => `${resource.resource_type} | ${resource.name} | ${resource.url}`).join("\n");
-    openModal("تعديل الدرس السحابي", `<form><div class="field"><label>اسم الدرس</label><input name="name" value="${escapeHTML(lesson.name)}" maxlength="120" required></div><div class="field"><label>الوحدة</label><select name="courseId"><option value="">دون وحدة</option>${courseOptions}</select></div><div class="field"><label>ترتيب الدرس</label><input name="sortOrder" type="number" min="0" max="10000" value="${Number(lesson.sort_order || 0)}"></div><div class="field"><label>الفصول المستهدفة</label><select name="classIds" multiple size="4">${classOptions}</select></div><div class="field"><label>الوسائط</label><select name="mediaIds" multiple size="5">${mediaOptions || `<option disabled>ارفع وسائط في مكتبة الوسائط أولًا</option>`}</select></div><div class="field"><label>الحالة</label><select name="status"><option value="draft" ${lesson.status === "draft" ? "selected" : ""}>مسودة</option><option value="published" ${lesson.status === "published" ? "selected" : ""}>منشور</option><option value="scheduled" ${lesson.status === "scheduled" ? "selected" : ""}>مجدول</option><option value="archived" ${lesson.status === "archived" ? "selected" : ""}>مؤرشف</option></select></div><div class="field"><label>موعد النشر</label><input name="publishAt" type="datetime-local" value="${cloudDateInput(lesson.publish_at)}"></div><div class="field full"><label>الوصف</label><textarea name="description" maxlength="2000">${escapeHTML(lesson.description || "")}</textarea></div><div class="field full"><label>محتوى الدرس (HTML)</label><textarea name="content" maxlength="50000">${escapeHTML(content)}</textarea><small>استخدم ${LESSON_PAGE_BREAK_MARKER} لفصل الصفحات.</small></div><div class="field full"><label>الكلمات الإنجليزية والترجمة</label><textarea name="vocabulary" maxlength="20000">${escapeHTML(vocabulary.map((item) => `${item.word} | ${item.translation}`).join("\n"))}</textarea><small>كلمة وترجمتها في كل سطر؛ يدعم الطالب النطق الآلي.</small></div><div class="field full"><label>البطاقات التعليمية</label><textarea name="flashcards" maxlength="20000">${escapeHTML(flashcards.map((item) => `${item.front} | ${item.back}`).join("\n"))}</textarea><small>الوجه الأمامي والخلفي في كل سطر.</small></div><div class="field full"><label>روابط تعليمية وفيديو</label><textarea name="externalResources" maxlength="20000">${escapeHTML(externalResources)}</textarea><small>link أو video | الاسم | رابط HTTP/HTTPS.</small></div><div class="form-actions"><button class="button" type="submit">حفظ الدرس</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (data) => {
+    const lessonCovers = Array.from({ length: 25 }, (_, i) => {
+      const path = `assets/book cover/book (${i + 1}).jpg`;
+      return `<option value="${path}" ${lesson.cover_path === path ? "selected" : ""}>غلاف ${i + 1}</option>`;
+    }).join("");
+    openModal("تعديل الدرس السحابي", `<form><div class="field"><label>اسم الدرس</label><input name="name" value="${escapeHTML(lesson.name)}" maxlength="120" required></div><div class="field"><label>الوحدة</label><select name="courseId"><option value="">دون وحدة</option>${courseOptions}</select></div><div class="field"><label>ترتيب الدرس</label><input name="sortOrder" type="number" min="0" max="10000" value="${Number(lesson.sort_order || 0)}"></div><div class="field"><label>غلاف الدرس</label><select name="coverPath"><option value="" ${!lesson.cover_path ? "selected" : ""}>بدون غلاف</option>${lessonCovers}</select></div><div class="field"><label>المرحلة</label><select name="stage"><option value="" ${!lesson.stage ? "selected" : ""}>جميع المراحل</option><option ${lesson.stage === "المرحلة الابتدائية" ? "selected" : ""}>المرحلة الابتدائية</option><option ${lesson.stage === "المرحلة المتوسطة" ? "selected" : ""}>المرحلة المتوسطة</option><option ${lesson.stage === "المرحلة الثانوية" ? "selected" : ""}>المرحلة الثانوية</option></select></div><div class="field"><label>المستوى</label><select name="level"><option value="" ${!lesson.level ? "selected" : ""}>جميع المستويات</option><option ${lesson.level === "المستوى الأول" ? "selected" : ""}>المستوى الأول</option><option ${lesson.level === "المستوى الثاني" ? "selected" : ""}>المستوى الثاني</option><option ${lesson.level === "المستوى الثالث" ? "selected" : ""}>المستوى الثالث</option><option ${lesson.level === "المستوى الرابع" ? "selected" : ""}>المستوى الرابع</option></select></div><div class="field"><label>الفصول المستهدفة</label><select name="classIds" multiple size="4">${classOptions}</select></div><div class="field"><label>الوسائط</label><select name="mediaIds" multiple size="5">${mediaOptions || `<option disabled>ارفع وسائط في مكتبة الوسائط أولًا</option>`}</select></div><div class="field"><label>الحالة</label><select name="status"><option value="draft" ${lesson.status === "draft" ? "selected" : ""}>مسودة</option><option value="published" ${lesson.status === "published" ? "selected" : ""}>منشور</option><option value="scheduled" ${lesson.status === "scheduled" ? "selected" : ""}>مجدول</option><option value="archived" ${lesson.status === "archived" ? "selected" : ""}>مؤرشف</option></select></div><div class="field"><label>موعد النشر</label><input name="publishAt" type="datetime-local" value="${cloudDateInput(lesson.publish_at)}"></div><div class="field full"><label>الوصف</label><textarea name="description" maxlength="2000">${escapeHTML(lesson.description || "")}</textarea></div><div class="field full"><label>محتوى الدرس (HTML)</label><textarea name="content" maxlength="50000">${escapeHTML(content)}</textarea><small>استخدم ${LESSON_PAGE_BREAK_MARKER} لفصل الصفحات.</small></div><div class="field full"><label>الكلمات الإنجليزية والترجمة</label><textarea name="vocabulary" maxlength="20000">${escapeHTML(vocabulary.map((item) => `${item.word} | ${item.translation}`).join("\n"))}</textarea><small>كلمة وترجمتها في كل سطر؛ يدعم الطالب النطق الآلي.</small></div><div class="field full"><label>البطاقات التعليمية</label><textarea name="flashcards" maxlength="20000">${escapeHTML(flashcards.map((item) => `${item.front} | ${item.back}`).join("\n"))}</textarea><small>الوجه الأمامي والخلفي في كل سطر.</small></div><div class="field full"><label>روابط تعليمية وفيديو</label><textarea name="externalResources" maxlength="20000">${escapeHTML(externalResources)}</textarea><small>link أو video | الاسم | رابط HTTP/HTTPS.</small></div><div class="form-actions"><button class="button" type="submit">حفظ الدرس</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (data) => {
       try {
         const changes = {
           name: String(data.get("name") || "").trim(),
           courseId: String(data.get("courseId") || ""),
+          coverPath: String(data.get("coverPath") || ""),
+          stage: String(data.get("stage") || ""),
+          level: String(data.get("level") || ""),
           description: String(data.get("description") || ""),
           status: String(data.get("status")),
           publishAt: data.get("publishAt") ? new Date(String(data.get("publishAt"))).toISOString() : "",
@@ -1751,6 +1823,25 @@ document.addEventListener("click", (event) => {
     case "view-cloud-student-activity": viewCloudStudentActivity(id); break;
     case "edit-cloud-course": editCloudCourse(id); break;
     case "edit-cloud-lesson": editCloudLesson(id); break;
+    case "edit-cloud-book": editCloudBook(id); break;
+    case "delete-cloud-book":
+      if (window.confirm("حذف هذا الكتاب؟ ستبقى وحداته من دون ارتباط كتاب.")) {
+        cloudflareDeleteBook(id).then(() => { render(); notify("تم حذف الكتاب."); })
+          .catch((error) => notify(error.message || "تعذر حذف الكتاب."));
+      }
+      break;
+    case "delete-cloud-course":
+      if (window.confirm("حذف هذه الوحدة؟ ستبقى دروسها من دون وحدة.")) {
+        cloudflareDeleteCourse(id).then(() => { render(); notify("تم حذف الوحدة."); })
+          .catch((error) => notify(error.message || "تعذر حذف الوحدة."));
+      }
+      break;
+    case "delete-cloud-lesson":
+      if (window.confirm("حذف هذا الدرس وجميع محتواه؟")) {
+        cloudflareDeleteLesson(id).then(() => { render(); notify("تم حذف الدرس."); })
+          .catch((error) => notify(error.message || "تعذر حذف الدرس."));
+      }
+      break;
     case "edit-cloud-activity": editCloudActivity(id); break;
     case "add-cloud-question": addCloudQuestion(id); break;
     case "view-cloud-submissions": viewCloudSubmissions(id); break;

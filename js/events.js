@@ -599,6 +599,9 @@ document.addEventListener("submit", async (event) => {
           status: String(data.get("status") || "draft"),
           publishAt: data.get("publishAt") ? new Date(String(data.get("publishAt"))).toISOString() : "",
           sortOrder: Number(data.get("sortOrder")),
+          coverPath: String(data.get("coverPath") || ""),
+          stage: String(data.get("stage") || ""),
+          level: String(data.get("level") || ""),
           classIds: data.getAll("classIds").map(String),
           mediaIds: data.getAll("mediaIds").map(String),
           blocks: [
@@ -617,6 +620,31 @@ document.addEventListener("submit", async (event) => {
     submit();
     return;
   }
+  if (event.target.id === "cloud-book-form") {
+    event.preventDefault();
+    const data = new FormData(event.target);
+    const submit = async () => {
+      try {
+        await cloudflareCreateBook({
+          name: String(data.get("name") || "").trim(),
+          description: String(data.get("description") || "").trim(),
+          coverPath: String(data.get("coverPath") || ""),
+          unitCount: Number(data.get("unitCount")),
+          stage: String(data.get("stage") || ""),
+          level: String(data.get("level") || ""),
+          status: String(data.get("status") || "draft"),
+          sortOrder: Number(data.get("sortOrder")),
+        });
+        event.target.reset();
+        render();
+        notify("تم إنشاء الكتاب.");
+      } catch (error) {
+        notify(error.message || "تعذر إنشاء الكتاب.");
+      }
+    };
+    submit();
+    return;
+  }
   if (event.target.id === "cloud-course-form") {
     event.preventDefault();
     const data = new FormData(event.target);
@@ -627,6 +655,10 @@ document.addEventListener("submit", async (event) => {
           description: String(data.get("description") || "").trim(),
           status: String(data.get("status") || "published"),
           sortOrder: Number(data.get("sortOrder")),
+          bookId: String(data.get("bookId") || ""),
+          coverPath: String(data.get("coverPath") || ""),
+          stage: String(data.get("stage") || ""),
+          level: String(data.get("level") || ""),
         });
         event.target.reset();
         render();
