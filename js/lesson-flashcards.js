@@ -27,7 +27,7 @@ function renderEditorFlashcards(page, pageIndex) {
 }
 
 function openLessonPageFlashcardForm(pageId, cardId = "") {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson || state.role !== "teacher" || readerMode !== "edit") return;
   const page = ensureLessonPages(lesson).find((item) => item.id === pageId);
   if (!page) {
@@ -153,7 +153,7 @@ function openLessonPageFlashcardForm(pageId, cardId = "") {
 }
 
 function deleteLessonPageFlashcard(pageId, cardId) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson || state.role !== "teacher" || readerMode !== "edit") return;
   const page = ensureLessonPages(lesson).find((item) => item.id === pageId);
   if (!page || !Array.isArray(page.flashcards)) return;
@@ -347,7 +347,7 @@ function updateLessonFlashcardPageSetting(select) {
 
 function moveLessonPageFlashcard(pageId, cardId, direction) {
   if (state.role !== "teacher" || readerMode !== "edit") return;
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   const page = lesson && getLessonPages(lesson).find((item) => item.id === pageId);
   if (!page || page.flashcardOrder !== "manual") return;
   const index = page.flashcards.findIndex((card) => card.id === cardId);
@@ -361,7 +361,7 @@ function moveLessonPageFlashcard(pageId, cardId, direction) {
 
 function duplicateLessonPageFlashcard(pageId, cardId) {
   if (state.role !== "teacher" || readerMode !== "edit") return;
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   const page = lesson && getLessonPages(lesson).find((item) => item.id === pageId);
   const index = page?.flashcards.findIndex((card) => card.id === cardId) ?? -1;
   if (!page || index < 0) return;
@@ -441,7 +441,7 @@ async function importLessonPageFlashcards(file, pageId) {
     return;
   }
   try {
-    const lesson = state.lessons.find((item) => item.id === activeLessonId);
+    const lesson = getActiveLesson();
     const page = lesson && getLessonPages(lesson).find((item) => item.id === pageId);
     if (!page) throw new Error("تعذر العثور على صفحة البطاقات.");
     const content = await file.text();
@@ -497,7 +497,7 @@ async function importLessonPageFlashcards(file, pageId) {
 }
 
 function setLessonFlashcardMode(target) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   const page = lesson && getLessonPages(lesson).find((item) => item.id === target.dataset.pageId);
   if (!lesson || !page) return;
   const session = getLessonFlashcardSession(lesson, page);
@@ -511,7 +511,7 @@ function setLessonFlashcardMode(target) {
 }
 
 function stepLessonFlashcard(target) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   const page = lesson && getLessonPages(lesson).find((item) => item.id === target.dataset.pageId);
   if (!lesson || !page) return;
   const session = getLessonFlashcardSession(lesson, page);
@@ -523,7 +523,7 @@ function stepLessonFlashcard(target) {
 }
 
 function rateLessonFlashcard(target) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   const page = lesson && getLessonPages(lesson).find((item) => item.id === target.dataset.pageId);
   const card = page?.flashcards.find((item) => item.id === target.dataset.cardId);
   const rating = target.dataset.rating;

@@ -36,21 +36,31 @@ function renderCloudLessonCards(lessons) {
 
 function renderCloudCourseCatalog(courses, lessons, isTeacher, books = []) {
   if (isTeacher) {
-    return `<div class="panel-header"><div><h2>الكتب والوحدات التعليمية</h2><p>أدر الكتب والوحدات والدروس من إعدادات إدارة المحتوى.</p></div><button class="button small" data-page="settings">إدارة المحتوى</button></div>
-      ${books.length ? `<div class="student-list">${books.map((book) => `<div class="student-row"><div>${book.cover_path ? `<img src="${escapeHTML(book.cover_path)}" alt="" style="width:48px;height:64px;object-fit:cover;border-radius:6px">` : ""}<div><strong>${escapeHTML(book.name)}</strong><span>${escapeHTML(book.stage || "جميع المراحل")} · ${escapeHTML(book.level || "جميع المستويات")} · ${Number(book.unit_count || 0)} وحدات</span></div></div></div>`).join("")}</div>` : ""}
-      ${courses.length
-        ? `<div class="student-list">${courses.map((course) => `<div class="student-row"><div><strong>${escapeHTML(course.name)}</strong><span>${escapeHTML(course.status)} · ترتيب ${Number(course.sort_order || 0)}${course.description ? ` · ${escapeHTML(course.description)}` : ""}</span></div><button class="button small secondary" data-action="edit-cloud-course" data-id="${escapeHTML(course.id)}">تعديل الوحدة</button></div>`).join("")}</div>`
-        : `<div class="empty-state">لم تُنشأ وحدات بعد.</div>`}`;
+    const renderUnit = (course) => {
+      const unitLessons = lessons.filter((lesson) => lesson.course_id === course.id);
+      return `<section class="section-block cloud-hierarchy-unit"><div class="panel-header"><div><h3>${Number(course.unit_number || 0) ? `الوحدة ${Number(course.unit_number)} · ` : ""}${escapeHTML(course.name)}</h3><p>${escapeHTML(course.status)} · ترتيب ${Number(course.sort_order || 0)}${course.description ? ` · ${escapeHTML(course.description)}` : ""}</p></div><div class="card-actions"><button class="button small secondary" data-action="edit-cloud-course" data-id="${escapeHTML(course.id)}">تعديل</button><button class="button small secondary" data-action="copy-cloud-course" data-id="${escapeHTML(course.id)}">نسخ</button><button class="button small danger" data-action="delete-cloud-course" data-id="${escapeHTML(course.id)}">حذف</button></div></div>${unitLessons.length ? `<div class="student-list">${unitLessons.map(renderManagedCloudLesson).join("")}</div>` : `<p class="help-text">لا توجد دروس في هذه الوحدة بعد.</p>`}</section>`;
+    };
+    const renderBook = (book) => {
+      const bookUnits = courses.filter((course) => course.book_id === book.id);
+      return `<section class="section-block cloud-hierarchy-book"><div class="panel-header"><div>${book.cover_path ? `<img src="${escapeHTML(book.cover_path)}" alt="" style="width:48px;height:64px;object-fit:cover;border-radius:6px;float:inline-start;margin-inline-end:10px">` : ""}<h2>${escapeHTML(book.name)}</h2><p>${escapeHTML(book.status)} · ${escapeHTML(book.subject || "اللغة الإنجليزية")} · ${escapeHTML(book.stage || "جميع المراحل")} · ${escapeHTML(book.level || "جميع المستويات")} · ${bookUnits.length} وحدات</p></div><div class="card-actions"><button class="button small secondary" data-action="edit-cloud-book" data-id="${escapeHTML(book.id)}">تعديل</button><button class="button small secondary" data-action="copy-cloud-book" data-id="${escapeHTML(book.id)}">نسخ</button><button class="button small danger" data-action="delete-cloud-book" data-id="${escapeHTML(book.id)}">حذف</button></div></div>${bookUnits.map(renderUnit).join("") || `<p class="help-text">لا توجد وحدات في هذا الكتاب بعد.</p>`}</section>`;
+    };
+    const knownCourseIds = new Set(courses.map((course) => course.id));
+    const looseUnits = courses.filter((course) => !course.book_id);
+    const looseLessons = lessons.filter((lesson) => !lesson.course_id || !knownCourseIds.has(lesson.course_id));
+    return `<div class="panel-header"><div><h2>الكتب والوحدات والدروس السحابية</h2><p>تظهر هنا البنية التي يراها الطلاب بعد النشر.</p></div><button class="button small" data-page="settings">إنشاء وإدارة المحتوى</button></div>
+      ${books.map(renderBook).join("")}
+      ${looseUnits.map((course) => `<section class="section-block">${renderUnit(course)}</section>`).join("")}
+      ${looseLessons.length ? `<section class="section-block"><div class="panel-header"><h3>دروس غير مرتبطة بوحدة</h3></div><div class="student-list">${looseLessons.map(renderManagedCloudLesson).join("")}</div></section>` : ""}
+      ${books.length || courses.length || lessons.length ? "" : `<div class="empty-state">لم تُنشأ كتب أو وحدات أو دروس سحابية بعد.</div>`}`;
   }
   const courseIds = new Set(courses.map((course) => course.id));
   const catalog = books.map((book) => {
     const bookCourses = courses.filter((course) => course.book_id === book.id);
-    if (!bookCourses.length) return "";
     const units = bookCourses.map((course) => {
       const courseLessons = lessons.filter((lesson) => lesson.course_id === course.id);
-      return `<section class="section-block"><div class="panel-header"><div><h2>${course.cover_path ? `<img src="${escapeHTML(course.cover_path)}" alt="" style="width:42px;height:56px;object-fit:cover;border-radius:6px;margin-inline-end:8px">` : ""}${escapeHTML(course.name)}</h2>${course.description ? `<p>${escapeHTML(course.description)}</p>` : ""}</div></div>${renderCloudLessonCards(courseLessons)}</section>`;
+      return `<section class="section-block"><div class="panel-header"><div><h3>${course.cover_path ? `<img src="${escapeHTML(course.cover_path)}" alt="" style="width:42px;height:56px;object-fit:cover;border-radius:6px;margin-inline-end:8px">` : ""}${escapeHTML(course.name)}</h3>${course.description ? `<p>${escapeHTML(course.description)}</p>` : ""}</div></div>${renderCloudLessonCards(courseLessons)}</section>`;
     }).join("");
-    return `<section class="section-block"><div class="panel-header"><div><h2>${book.cover_path ? `<img src="${escapeHTML(book.cover_path)}" alt="" style="width:58px;height:76px;object-fit:cover;border-radius:8px;margin-inline-end:10px">` : ""}${escapeHTML(book.name)}</h2><p>${escapeHTML(book.stage || "جميع المراحل")} · ${escapeHTML(book.level || "جميع المستويات")}</p></div></div>${units}</section>`;
+    return `<section class="section-block"><div class="panel-header"><div><h2>${book.cover_path ? `<img src="${escapeHTML(book.cover_path)}" alt="" style="width:58px;height:76px;object-fit:cover;border-radius:8px;margin-inline-end:10px">` : ""}${escapeHTML(book.name)}</h2><p>${escapeHTML(book.stage || "جميع المراحل")} · ${escapeHTML(book.level || "جميع المستويات")}</p></div></div>${units || `<div class="empty-state">لا توجد وحدات منشورة في هذا الكتاب بعد.</div>`}</section>`;
   }).join("");
   const ungroupedCourses = courses.filter((course) => !course.book_id);
   const ungroupedLessons = lessons.filter((lesson) => !lesson.course_id || !courseIds.has(lesson.course_id));
@@ -63,6 +73,10 @@ function renderCloudCourseCatalog(courses, lessons, isTeacher, books = []) {
     : ""}${catalog || ungroupedCatalog || ungroupedLessons.length
       ? ""
       : `<div class="empty-state">لا توجد دورات أو دروس منشورة متاحة حاليًا.</div>`}`;
+}
+
+function renderManagedCloudLesson(lesson) {
+  return `<div class="student-row"><div><strong>${escapeHTML(lesson.name)}</strong><span>${escapeHTML(lesson.status)} · درس ${Number(lesson.lesson_number || 0) || "—"} · ترتيب ${Number(lesson.sort_order || 0)}${lesson.description ? ` · ${escapeHTML(lesson.description)}` : ""}</span></div><div class="card-actions"><button class="button small" data-action="view-cloud-lesson" data-id="${escapeHTML(lesson.id)}">معاينة</button><button class="button small secondary" data-action="edit-cloud-lesson" data-id="${escapeHTML(lesson.id)}">تعديل</button><button class="button small secondary" data-action="copy-cloud-lesson" data-id="${escapeHTML(lesson.id)}">نسخ</button><button class="button small danger" data-action="delete-cloud-lesson" data-id="${escapeHTML(lesson.id)}">حذف</button></div></div>`;
 }
 
 function renderCloudLessonBlocks(blocks) {
@@ -170,11 +184,16 @@ function render() {
         if (panel) panel.innerHTML = `<div class="panel-header"><h2>المحتوى السحابي</h2></div><div class="empty-state">${escapeHTML(error.message || "تعذر تحميل الدروس والأنشطة السحابية.")}</div>`;
       });
   }
-  if (state.sessionActive && state.role === "student" && state.page === "lessons") {
-    cloudflareLessons()
-      .then(({ lessons }) => {
+  if (state.sessionActive && state.page === "lessons") {
+    Promise.all([cloudflareBooks(), cloudflareCourses(), cloudflareLessons()])
+      .then(([bookResult, courseResult, lessonResult]) => {
         const panel = $("#cloud-lessons-page");
-        if (panel) panel.innerHTML = renderCloudLessonCards(lessons || []);
+        if (panel) panel.innerHTML = renderCloudCourseCatalog(
+          courseResult.courses || [],
+          lessonResult.lessons || [],
+          state.role === "teacher",
+          bookResult.books || [],
+        );
       })
       .catch((error) => {
         const panel = $("#cloud-lessons-page");
@@ -721,6 +740,53 @@ async function reviewCloudSubmission(id) {
 async function viewCloudLesson(id) {
   try {
     const result = await cloudflareLesson(id);
+    if (state.role === "student") {
+      const lessonPages = result.blocks?.find((block) => block.type === "legacy_pages")?.pages;
+      const pages = Array.isArray(lessonPages)
+        ? lessonPages
+        : (result.sections || []).map((section) => ({
+            id: section.id,
+            title: section.title,
+            pageType: "html",
+            html: section.content_html || "",
+          }));
+      activeCloudLesson = {
+        ...result.lesson,
+        id: result.lesson.id,
+        date: String(result.lesson.publish_at || todayISO()).slice(0, 10),
+        mode: "html",
+        pages,
+        html: "",
+        summary: result.blocks?.find((block) => block.type === "legacy_pages")?.summary || {
+          concepts: result.lesson.summary_text || "",
+          definitions: "",
+          rules: "",
+          notes: "",
+        },
+        summaryUrl: "",
+        summaryName: "",
+      };
+      if (!activeCloudLesson.pages.length) {
+        activeCloudLesson.pages = [{
+          id: `${id}-page-empty`,
+          title: "محتوى الدرس",
+          pageType: "text",
+          text: "لا يوجد محتوى مضاف لهذا الدرس.",
+        }];
+      }
+      lessonReturnPage = state.page;
+      activeLessonId = id;
+      readerMode = "read";
+      const cloudLastPage = Number(result.lesson.last_page);
+      readerPageIndex = Number.isInteger(cloudLastPage) && cloudLastPage >= 0
+        ? Math.min(cloudLastPage, activeCloudLesson.pages.length)
+        : getSavedReaderPosition(activeCloudLesson, activeCloudLesson.pages.length + 1);
+      readerZoom = 100;
+      readerPanel = "";
+      render();
+      window.scrollTo(0, 0);
+      return;
+    }
     const content = (result.sections || []).map((section) =>
       `<section class="cloud-lesson-section">${section.title ? `<h2>${escapeHTML(section.title)}</h2>` : ""}${sanitizeLessonEditorHtml(section.content_html || "")}</section>`).join("");
     const resources = (result.resources || []).map((resource) => {
@@ -1159,6 +1225,7 @@ document.addEventListener("click", (event) => {
   }
   if (target.dataset.page) {
     activeLessonId = "";
+    activeCloudLesson = null;
     readerMode = "read";
     state.page = target.dataset.page;
     save(); render();
@@ -1181,6 +1248,7 @@ document.addEventListener("click", (event) => {
       state.cloudUser = null;
       state.localAccessRole = "teacher";
       activeLessonId = "";
+      activeCloudLesson = null;
       state.page = "home";
       save();
       render();
@@ -1188,6 +1256,7 @@ document.addEventListener("click", (event) => {
     case "back-to-lessons":
       exitReaderFullscreen();
       activeLessonId = "";
+      activeCloudLesson = null;
       readerMode = "read";
       readerPanel = "";
       state.page = lessonReturnPage || "lessons";
@@ -1196,6 +1265,7 @@ document.addEventListener("click", (event) => {
     case "reader-home":
       exitReaderFullscreen();
       activeLessonId = "";
+      activeCloudLesson = null;
       readerMode = "read";
       readerPanel = "";
       state.page = "home";
@@ -1242,7 +1312,7 @@ document.addEventListener("click", (event) => {
       break;
     case "go-to-reader-page": {
       const pageIndex = Number(target.dataset.pageIndex);
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       const totalPages = lesson ? getLessonPages(lesson).length + 1 : 0;
       if (Number.isInteger(pageIndex) && pageIndex >= 0 && pageIndex < totalPages) {
         readerPageIndex = normalizeReaderPageIndex(pageIndex, totalPages);
@@ -1260,7 +1330,7 @@ document.addEventListener("click", (event) => {
       break;
     }
     case "jump-to-reader-page": {
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       const totalPages = lesson ? getLessonPages(lesson).length + 1 : 0;
       const requestedPage = Number($("[data-reader-page-input]")?.value);
       if (!Number.isInteger(requestedPage) || requestedPage < 1 || requestedPage > totalPages) {
@@ -1274,7 +1344,7 @@ document.addEventListener("click", (event) => {
       break;
     }
     case "reader-page-step": {
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       const totalPages = lesson ? getLessonPages(lesson).length + 1 : 0;
       const preferences = getReaderPreferences();
       const displayMode = state.role === "teacher" ? preferences.displayMode : "single";
@@ -1315,7 +1385,7 @@ document.addEventListener("click", (event) => {
     case "toggle-reader-display": {
       const preferences = getReaderPreferences();
       const displayMode = preferences.displayMode === "single" ? "double" : "single";
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       if (lesson) readerPageIndex = normalizeReaderPageIndex(readerPageIndex, getLessonPages(lesson).length + 1, displayMode);
       if (setReaderPreference("displayMode", displayMode)) saveReaderPosition(activeLessonId, readerPageIndex);
       break;
@@ -1355,7 +1425,7 @@ document.addEventListener("click", (event) => {
       break;
     case "edit-lesson-pages": {
       if (state.role !== "teacher") break;
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       if (!lesson) break;
       const pages = ensureLessonPages(lesson);
       readerMode = "edit";
@@ -1366,7 +1436,7 @@ document.addEventListener("click", (event) => {
     }
     case "open-book-builder": {
       if (state.role !== "teacher") break;
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       if (!lesson) break;
       ensureLessonBook(lesson);
       bookBuilderTab = "identity";
@@ -1396,7 +1466,7 @@ document.addEventListener("click", (event) => {
       break;
     case "book-add-node": {
       if (state.role !== "teacher") break;
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       if (!lesson) break;
       const added = addBookStructureNode(
         lesson,
@@ -1415,7 +1485,7 @@ document.addEventListener("click", (event) => {
       render();
       break;
     case "book-delete-node": {
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       if (!lesson) break;
       const node = ensureLessonBook(lesson).structure.find((item) => item.id === target.dataset.nodeId);
       if (!node || !window.confirm(`حذف "${node.title}" وجميع العناصر التابعة له؟`)) break;
@@ -1430,7 +1500,7 @@ document.addEventListener("click", (event) => {
       removeBookCoverImage(target.dataset.coverSide);
       break;
     case "apply-book-preset": {
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       if (lesson && applyBookPreset(lesson, target.dataset.templateId) && save()) {
         render();
         notify("تم تطبيق قالب التصميم.");
@@ -1438,7 +1508,7 @@ document.addEventListener("click", (event) => {
       break;
     }
     case "save-book-template": {
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       if (lesson && saveBookTemplate(lesson, $("#book-template-name")?.value)) render();
       break;
     }
@@ -1467,7 +1537,7 @@ document.addEventListener("click", (event) => {
       deleteLessonManagedImage(target.dataset);
       break;
     case "apply-saved-book-template": {
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       if (lesson && applySavedBookTemplate(lesson, target.dataset.templateId) && save()) {
         render();
         notify("تم تطبيق القالب المحفوظ.");
@@ -1498,7 +1568,7 @@ document.addEventListener("click", (event) => {
       render();
       break;
     case "navigate-editor-page": {
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       if (!lesson) break;
       const pages = ensureLessonPages(lesson);
       const next = Math.max(0, Math.min(pages.length - 1, readerPageIndex - 1 + Number(target.dataset.direction)));
@@ -1507,7 +1577,7 @@ document.addEventListener("click", (event) => {
       break;
     }
     case "go-editor-page": {
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       if (!lesson) break;
       const input = $("[data-go-editor-page]");
       const number = Number(input?.value);
@@ -1519,7 +1589,7 @@ document.addEventListener("click", (event) => {
       break;
     }
     case "undo-editor-change": {
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       if (!lesson || !lessonEditorHistory.length) break;
       lessonEditorFuture.push(snapshotLessonEditorPages());
       lesson.pages = JSON.parse(lessonEditorHistory.pop());
@@ -1527,7 +1597,7 @@ document.addEventListener("click", (event) => {
       break;
     }
     case "redo-editor-change": {
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       if (!lesson || !lessonEditorFuture.length) break;
       lessonEditorHistory.push(snapshotLessonEditorPages());
       lesson.pages = JSON.parse(lessonEditorFuture.pop());
@@ -1535,7 +1605,7 @@ document.addEventListener("click", (event) => {
       break;
     }
     case "add-editor-page": {
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       if (!lesson || state.role !== "teacher") break;
       const pages = ensureLessonPages(lesson);
       const index = readerPageIndex === 0 ? 0 : Math.min(readerPageIndex, pages.length);
@@ -1558,7 +1628,7 @@ document.addEventListener("click", (event) => {
       break;
     }
     case "move-editor-page": {
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       if (!lesson || state.role !== "teacher") break;
       const pages = ensureLessonPages(lesson);
       const index = Number(target.dataset.pageIndex);
@@ -1580,7 +1650,7 @@ document.addEventListener("click", (event) => {
       break;
     }
     case "copy-editor-page": {
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       if (!lesson) break;
       pushLessonEditorHistory();
       const pages = ensureLessonPages(lesson);
@@ -1595,7 +1665,7 @@ document.addEventListener("click", (event) => {
       break;
     }
     case "copy-editor-page-other-lesson": {
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       if (!lesson) break;
       const page = ensureLessonPages(lesson)[readerPageIndex - 1];
       if (!page) break;
@@ -1613,7 +1683,7 @@ document.addEventListener("click", (event) => {
       break;
     }
     case "delete-editor-page": {
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       if (!lesson || state.role !== "teacher") break;
       const pages = ensureLessonPages(lesson);
       const index = Number(target.dataset.pageIndex);
@@ -1633,7 +1703,7 @@ document.addEventListener("click", (event) => {
     }
     case "remove-editor-media": {
       if (state.role !== "teacher") break;
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       const page = lesson?.pages?.[Number(target.dataset.pageIndex)];
       const mediaIndex = Number(target.dataset.mediaIndex);
       if (!page || mediaIndex < 0 || mediaIndex >= page.media.length) break;
@@ -1683,7 +1753,7 @@ document.addEventListener("click", (event) => {
       rateLessonFlashcard(target);
       break;
     case "restart-page-flashcards": {
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       const page = lesson && getLessonPages(lesson).find((item) => item.id === target.dataset.pageId);
       if (!lesson || !page) break;
       const session = getLessonFlashcardSession(lesson, page);
@@ -1715,7 +1785,7 @@ document.addEventListener("click", (event) => {
       speakPageFlashcardText(target.dataset.flashcardText);
       break;
     case "speak-lesson-page": {
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       const page = lesson && getLessonPages(lesson).find((item) => item.id === target.dataset.pageId);
       if (!page || !page.textToSpeechEnabled) break;
       const text = typeof page.text === "string"
@@ -1753,7 +1823,7 @@ document.addEventListener("click", (event) => {
       openAudioRecordingForm(target.dataset.pageId, target.dataset.recordingId);
       break;
     case "delete-audio-recording": {
-      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const lesson = getActiveLesson();
       const page = lesson && getLessonPages(lesson).find((item) => item.id === target.dataset.pageId);
       const index = page?.recordings.findIndex((item) => item.id === target.dataset.recordingId) ?? -1;
       if (!page || index < 0 || !window.confirm("هل تريد حذف هذا التسجيل من الصفحة؟")) break;
@@ -1905,6 +1975,26 @@ document.addEventListener("click", (event) => {
         : "تمت إضافة محتوى Pinterest إلى الصفحة.");
       break;
     }
+    case "sync-local-lessons":
+      if (state.role !== "teacher" || !state.sessionActive) {
+        notify("سجّل الدخول بحساب المعلم لمزامنة الدروس للطلاب.");
+        break;
+      }
+      if (!state.lessons.length) {
+        notify("لا توجد دروس محلية لمزامنتها.");
+        break;
+      }
+      if (!window.confirm("ستُزامَن الدروس المحلية إلى حسابك السحابي، وستصبح الدروس المنشورة متاحة لطلابك. هل تريد المتابعة؟")) break;
+      cloudflareSyncLocalLessons(state.lessons.map((lesson) => ({
+        ...lesson,
+        pages: getLessonPages(lesson),
+      })))
+        .then(({ lessons = [] }) => {
+          render();
+          notify(`تمت مزامنة ${lessons.length} درسًا. ستظهر الدروس المنشورة لطلابك.`);
+        })
+        .catch((error) => notify(error.message || "تعذرت مزامنة الدروس المحلية."));
+      break;
     case "new-lesson": newLessonModal(); break;
     case "edit-lesson": newLessonModal(state.lessons.find((item) => item.id === id)); break;
     case "duplicate-lesson": {
@@ -2153,6 +2243,7 @@ document.addEventListener("click", (event) => {
     case "view-lesson": {
       const lesson = state.lessons.find((item) => item.id === id);
       if (lesson && (state.role === "teacher" || getLessonStatus(lesson) === "published")) {
+        activeCloudLesson = null;
         lessonReturnPage = state.page;
         activeLessonId = lesson.id;
         readerMode = "read";

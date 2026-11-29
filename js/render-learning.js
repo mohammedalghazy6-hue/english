@@ -132,7 +132,7 @@ function renderLessons() {
   const selectedFilter = state.listFilters?.lessons || "all";
   const filtered = visibleLessons.filter((lesson) => selectedFilter === "all" || getLessonStatus(lesson) === selectedFilter);
   const lessons = filtered.map(lessonCard).join("");
-  const action = teacher ? `<div class="heading-actions"><button class="button secondary" data-action="manage-lesson-fonts">إدارة الخطوط</button><button class="button secondary" data-action="paste-lesson" ${hasLessonClipboard() ? "" : "disabled"}>لصق الدرس</button><button class="button secondary" data-action="open-settings" data-area="lessons">${iconSvg("settings", 16)} إعدادات الدروس</button><button class="button" data-action="new-lesson">＋ إنشاء درس جديد</button></div>` : "";
+  const action = teacher ? `<div class="heading-actions"><button class="button secondary" data-action="manage-lesson-fonts">إدارة الخطوط</button><button class="button secondary" data-action="paste-lesson" ${hasLessonClipboard() ? "" : "disabled"}>لصق الدرس</button><button class="button secondary" data-page="settings">إدارة الكتب والوحدات السحابية</button><button class="button" data-action="new-lesson">＋ إنشاء درس محلي</button></div>` : "";
   const counts = [
     ["الكل", "all", visibleLessons.length],
     ["منشور", "published", visibleLessons.filter((item) => getLessonStatus(item) === "published").length],
@@ -141,7 +141,10 @@ function renderLessons() {
   ];
   const studentCloudLessons = cloudStudent
     ? `<section class="panel" id="cloud-lessons-page"><div class="empty-state">جارٍ تحميل دروسك…</div></section>`
-    : `<div class="card-list lesson-list">${lessons || `<div class="empty-state"><strong>لا توجد دروس في هذا القسم</strong>${teacher ? "أنشئ درسًا أو غيّر عامل التصفية." : "ستظهر الدروس الجديدة هنا."}</div>`}</div>`;
+    : teacher
+      ? `<section class="panel" id="cloud-lessons-page"><div class="empty-state">جارٍ تحميل الكتب والوحدات والدروس السحابية…</div></section>
+        <section class="panel" style="margin-top:16px"><div class="panel-header"><div><h2>الدروس القديمة المحفوظة على هذا الجهاز</h2><p>زامنها مرة واحدة لتظهر للطلاب؛ أعد المزامنة بعد تعديل محتواها.</p></div><button class="button small secondary" data-action="sync-local-lessons">مزامنة الدروس للطلاب</button></div><div class="card-list lesson-list">${lessons || `<div class="empty-state"><strong>لا توجد دروس محلية</strong>ستظهر الدروس القديمة هنا.</div>`}</div></section>`
+      : `<div class="card-list lesson-list">${lessons || `<div class="empty-state"><strong>لا توجد دروس في هذا القسم</strong>ستظهر الدروس الجديدة هنا.</div>`}</div>`;
   return `${demoNote()}${pageHeading("الدروس", teacher ? "إدارة المحتوى والمقرر وحالة النشر." : "تصفّح الدروس المنشورة المتاحة لفصولك.", action)}
     ${teacher ? `<section class="teacher-overview lesson-overview"><div class="overview-intro"><span class="overview-mark">${iconSvg("book", 21)}</span><div><strong>مساحة إدارة الدروس</strong><span>تابع حالة النشر ومحتوى دروس طلابك.</span></div></div><div class="overview-stats"><span><strong>${state.lessons.length}</strong>إجمالي الدروس</span><span><strong>${counts[1][2]}</strong>منشورة</span><span><strong>${counts[2][2]}</strong>مجدولة</span></div></section>
       ${renderInlineSettings("lessons")}${renderPageFilters("lessons", counts, selectedFilter)}` : ""}

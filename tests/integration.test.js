@@ -36,6 +36,9 @@ let aliceId = "";
 let bobId = "";
 let carolId = "";
 let lessonId = "";
+let bookId = "";
+let courseId = "";
+let legacyLessonId = "";
 let mediaId = "";
 let orphanMediaId = "";
 let publicMediaId = "";
@@ -315,12 +318,29 @@ test("local Worker integration QA", { timeout: 180_000 }, async (t) => {
     assert.equal(download.response.status, 200);
     assert.deepEqual(download.data, pngBytes);
 
+    const book = await api("/api/books", {
+      method: "POST",
+      cookie: teacherCookie,
+      body: { name: "QA textbook", status: "published", subject: "English" },
+    });
+    assert.equal(book.response.status, 201);
+    bookId = book.data.book.id;
+
+    const course = await api("/api/courses", {
+      method: "POST",
+      cookie: teacherCookie,
+      body: { name: "QA unit", bookId, status: "published", unitNumber: 1 },
+    });
+    assert.equal(course.response.status, 201);
+    courseId = course.data.course.id;
+
     const lesson = await api("/api/lessons", {
       method: "POST",
       cookie: teacherCookie,
       body: {
         name: "QA published lesson",
         description: "Integration fixture",
+        courseId,
         status: "published",
         content: "<p>Lesson is visible to assigned students.</p>",
         classIds: [classId],
@@ -329,6 +349,43 @@ test("local Worker integration QA", { timeout: 180_000 }, async (t) => {
     });
     assert.equal(lesson.response.status, 201);
     lessonId = lesson.data.lesson.id;
+
+    const localSync = await api("/api/lessons/sync-local", {
+      method: "POST",
+      cookie: teacherCookie,
+      body: {
+        lessons: [{
+          id: "legacy-qa-lesson",
+          name: "QA legacy lesson",
+          description: "Imported local lesson",
+          date: new Date().toISOString().slice(0, 10),
+          pages: [
+            { id: "legacy-page-visible", title: "Visible page", pageType: "text", text: "Legacy lesson content" },
+            { id: "legacy-page-hidden", title: "Hidden page", pageType: "text", text: "Teacher-only content", hidden: true },
+          ],
+        }],
+      },
+    });
+    assert.equal(localSync.response.status, 200);
+    legacyLessonId = localSync.data.lessons[0].id;
+    const localSyncReplay = await api("/api/lessons/sync-local", {
+      method: "POST",
+      cookie: teacherCookie,
+      body: {
+        lessons: [{
+          id: "legacy-qa-lesson",
+          name: "QA legacy lesson",
+          description: "Imported local lesson",
+          date: new Date().toISOString().slice(0, 10),
+          pages: [
+            { id: "legacy-page-visible", title: "Visible page", pageType: "text", text: "Updated legacy lesson content" },
+            { id: "legacy-page-hidden", title: "Hidden page", pageType: "text", text: "Teacher-only content", hidden: true },
+          ],
+        }],
+      },
+    });
+    assert.equal(localSyncReplay.response.status, 200);
+    assert.equal(localSyncReplay.data.lessons[0].id, legacyLessonId);
 
     const objective = await api("/api/activities", {
       method: "POST",
@@ -462,8 +519,21 @@ test("local Worker integration QA", { timeout: 180_000 }, async (t) => {
 
     const aliceLessons = await api("/api/lessons", { cookie: aliceCookie });
     assert.ok(aliceLessons.data.lessons.some((item) => item.id === lessonId));
+    const aliceBooks = await api("/api/books", { cookie: aliceCookie });
+    assert.ok(aliceBooks.data.books.some((item) => item.id === bookId));
+    const aliceCourses = await api("/api/courses", { cookie: aliceCookie });
+    assert.ok(aliceCourses.data.courses.some((item) => item.id === courseId));
+    const aliceLegacyLesson = await api(`/api/lessons/${encodeURIComponent(legacyLessonId)}`, { cookie: aliceCookie });
+    assert.equal(aliceLegacyLesson.response.status, 200);
+    const studentLegacyPages = aliceLegacyLesson.data.blocks.find((block) => block.type === "legacy_pages").pages;
+    assert.equal(studentLegacyPages.length, 1);
+    assert.equal(studentLegacyPages[0].text, "Updated legacy lesson content");
+    const teacherLegacyLesson = await api(`/api/lessons/${encodeURIComponent(legacyLessonId)}`, { cookie: teacherCookie });
+    assert.equal(teacherLegacyLesson.data.blocks.find((block) => block.type === "legacy_pages").pages.length, 2);
     const carolLessons = await api("/api/lessons", { cookie: carolCookie });
     assert.equal(carolLessons.data.lessons.some((item) => item.id === lessonId), false);
+    const carolBooks = await api("/api/books", { cookie: carolCookie });
+    assert.ok(carolBooks.data.books.some((item) => item.id === bookId));
 
     const studentClassCreate = await api("/api/classes", {
       method: "POST",

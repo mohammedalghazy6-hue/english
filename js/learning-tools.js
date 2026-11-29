@@ -201,7 +201,7 @@ function renderLessonLearningPanel(lesson) {
 }
 
 function openAddLessonQuestionByCode() {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson || state.role !== "teacher") return;
   ensureLessonLearningData(lesson);
   openModal("إضافة سؤال من البنك", `<form>
@@ -232,7 +232,7 @@ function openAddLessonQuestionByCode() {
 }
 
 function removeQuestionFromLesson(code) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson || state.role !== "teacher") return;
   ensureLessonLearningData(lesson);
   const previous = [...lesson.questionCodes];
@@ -246,13 +246,13 @@ function removeQuestionFromLesson(code) {
 }
 
 function openLessonFlashcardForm() {
-  if (state.role !== "teacher" || !state.lessons.some((item) => item.id === activeLessonId)) return;
+  if (state.role !== "teacher" || !getActiveLesson()) return;
   openModal("إضافة بطاقة تعليمية", `<form><div class="form-grid">
     <label class="field full"><span>وجه السؤال</span><textarea name="front" maxlength="500" required></textarea></label>
     <label class="field full"><span>وجه الإجابة</span><textarea name="back" maxlength="1000" required></textarea></label>
     </div><div class="form-actions"><button class="button" type="submit">حفظ البطاقة</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div>
   </form>`, (formData) => {
-    const lesson = state.lessons.find((item) => item.id === activeLessonId);
+    const lesson = getActiveLesson();
     if (!lesson) return;
     ensureLessonLearningData(lesson);
     const card = {
@@ -277,7 +277,7 @@ function openLessonFlashcardForm() {
 }
 
 function deleteLessonFlashcard(cardId) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson || state.role !== "teacher") return;
   ensureLessonLearningData(lesson);
   const previous = [...lesson.flashcards];
@@ -292,7 +292,7 @@ function deleteLessonFlashcard(cardId) {
 }
 
 function submitLessonQuestion(form) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   const code = form.dataset.questionCode;
   const question = state.questions.find((item) => item.code === code);
   if (!lesson || !question || !ensureLessonLearningData(lesson).questionCodes.includes(code)) return;

@@ -133,12 +133,18 @@ LESSON_EDITOR_FONTS.forEach((font) => {
 if (!state.bookPresetFonts || typeof state.bookPresetFonts !== "object") state.bookPresetFonts = {};
 let toastTimer;
 let activeLessonId = "";
+let activeCloudLesson = null;
 let lessonReturnPage = "";
 let readerPageIndex = 0;
 let readerZoom = 100;
 let readerPanel = "";
 let readerMode = "read";
 let lessonPageIdCounter = 0;
+
+function getActiveLesson() {
+  if (activeCloudLesson?.id === activeLessonId) return activeCloudLesson;
+  return state.lessons.find((item) => item.id === activeLessonId);
+}
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];

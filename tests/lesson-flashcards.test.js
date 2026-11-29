@@ -14,9 +14,12 @@ function createFlashcardContext() {
       role: "student",
       currentStudentId: "student-1",
       cloudUser: null,
+      lessons: [],
       lessonReader: { flashcardReviews: {}, flashcardMissed: {} },
     },
+    activeLessonId: "",
   };
+  context.getActiveLesson = () => context.state.lessons.find((item) => item.id === context.activeLessonId);
   vm.runInNewContext(source, context);
   return context;
 }

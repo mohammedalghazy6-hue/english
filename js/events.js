@@ -125,7 +125,7 @@ document.addEventListener("change", (event) => {
     return;
   }
   if (event.target.matches("[data-reader-page-input]")) {
-    const lesson = state.lessons.find((item) => item.id === activeLessonId);
+    const lesson = getActiveLesson();
     if (!lesson) return;
     const totalPages = getLessonPages(lesson).length + 1;
     event.target.value = Math.max(1, Math.min(totalPages, Number(event.target.value) || 1));
@@ -208,7 +208,7 @@ document.addEventListener("change", (event) => {
     return;
   }
   if (event.target.matches("[data-summary-field]")) {
-    const lesson = state.lessons.find((item) => item.id === activeLessonId);
+    const lesson = getActiveLesson();
     if (!lesson) return;
     lesson.summary = lesson.summary && typeof lesson.summary === "object" ? lesson.summary : { concepts: "", definitions: "", rules: "", notes: "" };
     lesson.summary[event.target.dataset.summaryField] = event.target.value.slice(0, 5000);
@@ -373,7 +373,7 @@ document.addEventListener("input", (event) => {
     return;
   }
   if (event.target.matches("[data-editor-page-title]")) {
-    const lesson = state.lessons.find((item) => item.id === activeLessonId);
+    const lesson = getActiveLesson();
     if (!lesson || readerMode !== "edit") return;
     const page = ensureLessonPages(lesson).find((item) => item.id === event.target.dataset.pageId);
     if (!page) return;
@@ -387,7 +387,7 @@ document.addEventListener("input", (event) => {
     return;
   }
   if (event.target.matches("[data-editor-youtube-url]")) {
-    const lesson = state.lessons.find((item) => item.id === activeLessonId);
+    const lesson = getActiveLesson();
     if (!lesson || readerMode !== "edit") return;
     const page = ensureLessonPages(lesson).find((item) => item.id === event.target.dataset.pageId);
     if (!page || page.pageType !== "youtube") return;
@@ -928,7 +928,7 @@ document.addEventListener("drop", (event) => {
   const row = event.target.closest("[data-editor-page-drag]");
   if (!row) return;
   event.preventDefault();
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson || state.role !== "teacher" || readerMode !== "edit") return;
   const pages = ensureLessonPages(lesson);
   const from = Number(event.dataTransfer?.getData("text/plain"));

@@ -4,7 +4,7 @@ function renderPage() {
     return;
   }
   if (activeLessonId) {
-    const lesson = state.lessons.find((item) => item.id === activeLessonId);
+    const lesson = getActiveLesson();
     if (lesson) {
       $("#page-content").innerHTML = renderLessonPage(lesson);
       $("#page-content").focus({ preventScroll: true });

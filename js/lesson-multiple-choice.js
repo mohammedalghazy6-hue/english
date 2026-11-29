@@ -100,7 +100,7 @@ function removePageMultipleChoiceOption(target) {
 }
 
 function openLessonPageTrueFalseForm(pageId) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson || state.role !== "teacher" || readerMode !== "edit") return;
   const page = ensureLessonPages(lesson).find((item) => item.id === pageId);
   if (!page) {
@@ -148,7 +148,7 @@ function openLessonPageTrueFalseForm(pageId) {
 }
 
 function openLessonPageMultipleChoiceForm(pageId, questionId = "") {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson || state.role !== "teacher" || readerMode !== "edit") return;
   const page = ensureLessonPages(lesson).find((item) => item.id === pageId);
   if (!page) {
@@ -255,7 +255,7 @@ function openLessonPageMultipleChoiceForm(pageId, questionId = "") {
 }
 
 function deleteLessonPageMultipleChoiceQuestion(pageId, questionId) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson || state.role !== "teacher" || readerMode !== "edit") return;
   const page = ensureLessonPages(lesson).find((item) => item.id === pageId);
   const question = page?.multipleChoiceQuestions?.find((item) => item.id === questionId);
@@ -343,7 +343,7 @@ function renderLessonPageMultipleChoiceQuestions(lesson, page) {
 
 function submitLessonPageMultipleChoiceQuestion(target) {
   const questionElement = target.closest(".page-mcq-question");
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   const page = lesson && ensureLessonPages(lesson).find((item) => item.id === questionElement?.dataset.pageId);
   const question = page?.multipleChoiceQuestions?.find((item) => item.id === questionElement?.dataset.questionId);
   if (!lesson || !page || !question || !questionElement) {
@@ -388,7 +388,7 @@ function submitLessonPageMultipleChoiceQuestion(target) {
 
 function withdrawLessonPageMultipleChoiceResponse(target) {
   const questionElement = target.closest(".page-mcq-question");
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   const page = lesson && ensureLessonPages(lesson).find((item) => item.id === questionElement?.dataset.pageId);
   const question = page?.multipleChoiceQuestions?.find((item) => item.id === questionElement?.dataset.questionId);
   if (!lesson || !question || !questionElement) {

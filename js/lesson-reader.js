@@ -166,7 +166,7 @@ function updateAudioRecordingSourcePanels(select) {
 
 async function openAudioRecordingForm(pageId, recordingId = "") {
   if (state.role !== "teacher" || readerMode !== "edit") return;
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   const page = lesson && getLessonPages(lesson).find((item) => item.id === pageId);
   const recording = page?.recordings.find((item) => item.id === recordingId);
   if (!page || (recordingId && !recording)) {
@@ -222,7 +222,7 @@ function normalizeLessonAudioFile(file) {
 }
 
 async function saveLessonAudioRecording(data, form, pageId, recordingId) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   const page = lesson && getLessonPages(lesson).find((item) => item.id === pageId);
   const existingIndex = page?.recordings.findIndex((item) => item.id === recordingId) ?? -1;
   const existing = existingIndex >= 0 ? page.recordings[existingIndex] : null;
@@ -595,7 +595,9 @@ function saveReaderPosition(lessonId, pageIndex) {
     else state.lessonReader.positions[lessonId] = previous;
   }
   if (state.sessionActive && state.role === "student") {
-    const lesson = state.lessons.find((item) => item.id === lessonId);
+    const lesson = lessonId === activeLessonId
+      ? getActiveLesson()
+      : state.lessons.find((item) => item.id === lessonId);
     const totalPages = lesson ? getLessonPages(lesson).length + 1 : 1;
     const progress = totalPages > 0 ? Math.round(((pageIndex + 1) / totalPages) * 100) : 0;
     cloudflareSaveLessonProgress(lessonId, progress, pageIndex, progress >= 100 ? "completed" : "started")
@@ -792,7 +794,7 @@ function getReaderSelection() {
 
 function addReaderAnnotation(selection, options = {}) {
   if (!selection?.range || !selection.pageId || (!options.color && !options.comment)) return false;
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   const page = lesson && getLessonPages(lesson).find((item) => item.id === selection.pageId);
   if (!lesson || !page || (options.color && !READER_HIGHLIGHT_COLORS.some((item) => item.value === options.color))) return false;
   const textNodes = [];
@@ -866,7 +868,7 @@ function openReaderCommentForm() {
 }
 
 function removeReaderAnnotation(pageIndex, annotationId) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   const page = lesson && getLessonPages(lesson)[pageIndex - 1];
   if (!page || !/^[\w-]{1,80}$/.test(annotationId || "")) return;
   const parsed = new DOMParser().parseFromString(sanitizeLessonEditorHtml(page.html || ""), "text/html");
@@ -1111,7 +1113,7 @@ function addLessonPageImage(file, pageId) {
     return;
   }
   readSmallFile(file, 1_000_000).then((source) => {
-    const lesson = state.lessons.find((item) => item.id === activeLessonId);
+    const lesson = getActiveLesson();
     if (!lesson || readerMode !== "edit") return;
     const page = ensureLessonPages(lesson).find((item) => item.id === pageId);
     if (!page || !isLessonImageDataUrl(source)) {
@@ -1131,14 +1133,14 @@ function printLessonReader(mode) {
     return;
   }
   if (mode === "all") {
-    const lesson = state.lessons.find((item) => item.id === activeLessonId);
+    const lesson = getActiveLesson();
     if (!lesson) return;
     const printPages = renderBookPrintPages(lesson);
     screen.insertAdjacentHTML("beforeend", `<div class="reader-print-all" aria-hidden="true">${printPages}</div>`);
   }
   const printStyle = mode === "all" ? document.createElement("style") : null;
   if (printStyle) {
-    printStyle.textContent = getBookPrintCss(state.lessons.find((item) => item.id === activeLessonId));
+    printStyle.textContent = getBookPrintCss(getActiveLesson());
     document.head.append(printStyle);
   }
   screen.dataset.printMode = mode;

@@ -23,6 +23,7 @@ function createMatchingContext() {
     $$: () => [],
     activeLessonId: "lesson-1",
   };
+  context.getActiveLesson = () => context.state.lessons.find((item) => item.id === context.activeLessonId);
   vm.runInNewContext(source, context);
   return context;
 }

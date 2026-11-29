@@ -21,12 +21,21 @@ async function itqanApi(path, options = {}) {
         ...(options.headers || {}),
       },
     });
-    const data = await response.json().catch(() => ({ error: "تعذر قراءة استجابة الخادم." }));
+    const responseText = await response.text();
+    let data;
+    try {
+      data = JSON.parse(responseText);
+    } catch {
+      data = { error: responseText.trim() || "تعذر قراءة استجابة الخادم." };
+    }
     if (!response.ok) {
       const message = typeof data.error === "object"
         ? data.error.message
         : data.error;
-      const error = new Error(message || "تعذر إكمال الطلب.");
+      const missingRoute = response.status === 404 && /^not found$/i.test(String(message || "").trim());
+      const error = new Error(missingRoute
+        ? "واجهة إدارة الدروس غير متوفرة على الخادم الحالي. أعد نشر Worker ثم طبّق ترحيلات D1."
+        : message || "تعذر إكمال الطلب.");
       error.status = response.status;
       throw error;
     }
@@ -460,5 +469,12 @@ async function syncItqanLocalStateToCloud() {
   return itqanApi("/api/migration/import", {
     method: "POST",
     body: JSON.stringify(backup),
+  });
+}
+
+async function cloudflareSyncLocalLessons(lessons) {
+  return itqanApi("/api/lessons/sync-local", {
+    method: "POST",
+    body: JSON.stringify({ lessons }),
   });
 }

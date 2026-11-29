@@ -57,7 +57,7 @@ function renderLessonPageWritingQuestions(page) {
 }
 
 function openLessonPageWritingQuestionForm(pageId, questionId = "") {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson || state.role !== "teacher" || readerMode !== "edit") return;
   const page = ensureLessonPages(lesson).find((item) => item.id === pageId);
   if (!page) {
@@ -219,7 +219,7 @@ function openLessonPageWritingQuestionForm(pageId, questionId = "") {
 }
 
 async function deleteLessonPageWritingQuestion(pageId, questionId) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson || state.role !== "teacher" || readerMode !== "edit") return;
   const page = ensureLessonPages(lesson).find((item) => item.id === pageId);
   const question = page?.writtenQuestions?.find((item) => item.id === questionId);
@@ -260,7 +260,7 @@ function checkLessonPageWritingAnswer(target) {
     retryButton.hidden = false;
     return;
   }
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   const page = lesson && ensureLessonPages(lesson).find((item) => item.id === questionElement.dataset.pageId);
   const question = page?.writtenQuestions?.find((item) => item.id === questionElement.dataset.questionId);
   if (!question) {

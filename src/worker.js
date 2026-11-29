@@ -1020,11 +1020,13 @@ export default {
           query = "SELECT * FROM books WHERE teacher_id = ? AND deleted_at IS NULL ORDER BY sort_order, name LIMIT ? OFFSET ?";
           bindings = [session.user_id, limit, offset];
         } else {
-          query = `SELECT * FROM books WHERE teacher_id = ? AND deleted_at IS NULL AND status = 'published'
-                   AND (stage IS NULL OR stage = '' OR stage = ?)
-                   AND (level IS NULL OR level = '' OR level = ?)
-                   ORDER BY sort_order, name LIMIT ? OFFSET ?`;
-          bindings = [session.user_id, session.stage || "", session.level || "", limit, offset];
+          query = `SELECT b.* FROM books b
+                   JOIN students s ON s.id = ? AND s.teacher_id = b.teacher_id
+                   WHERE b.deleted_at IS NULL AND b.status = 'published'
+                   AND (b.stage IS NULL OR b.stage = '' OR b.stage = s.stage)
+                   AND (b.level IS NULL OR b.level = '' OR b.level = s.level)
+                   ORDER BY b.sort_order, b.name LIMIT ? OFFSET ?`;
+          bindings = [session.user_id, limit, offset];
         }
         const rows = await env.DB.prepare(query).bind(...bindings).all();
         const count = session.role === "teacher"
@@ -1135,28 +1137,18 @@ export default {
               "SELECT * FROM courses WHERE teacher_id = ? AND deleted_at IS NULL ORDER BY sort_order, name LIMIT ? OFFSET ?",
             ).bind(session.user_id, limit, offset).all()
           : await env.DB.prepare(`
-              SELECT DISTINCT c.*
+              SELECT c.*
               FROM courses c
-              JOIN lessons l ON l.course_id = c.id AND l.teacher_id = c.teacher_id
               JOIN students s ON s.id = ? AND s.teacher_id = c.teacher_id
-              WHERE c.status = 'published'
-              AND c.deleted_at IS NULL
+              LEFT JOIN books b ON b.id = c.book_id AND b.teacher_id = c.teacher_id
+              WHERE c.status = 'published' AND c.deleted_at IS NULL
               AND (c.stage IS NULL OR c.stage = '' OR c.stage = s.stage)
               AND (c.level IS NULL OR c.level = '' OR c.level = s.level)
-              AND (
-                l.status = 'published'
-                OR (l.status = 'scheduled' AND l.publish_at IS NOT NULL AND l.publish_at <= ?)
-              ) AND (
-                NOT EXISTS (SELECT 1 FROM lesson_classes lc WHERE lc.lesson_id = l.id)
-                OR EXISTS (
-                  SELECT 1 FROM lesson_classes lc
-                  JOIN classes cl ON cl.id = lc.class_id AND cl.active = 1
-                  JOIN class_students cs ON cs.class_id = lc.class_id AND cs.student_id = s.id
-                  WHERE lc.lesson_id = l.id
-                )
-              )
+              AND (c.book_id IS NULL OR (b.id IS NOT NULL AND b.deleted_at IS NULL AND b.status = 'published'))
+              AND (b.stage IS NULL OR b.stage = '' OR b.stage = s.stage)
+              AND (b.level IS NULL OR b.level = '' OR b.level = s.level)
               ORDER BY c.sort_order, c.name LIMIT ? OFFSET ?
-            `).bind(session.user_id, new Date().toISOString(), limit, offset).all();
+            `).bind(session.user_id, limit, offset).all();
         const count = session.role === "teacher"
           ? await env.DB.prepare("SELECT COUNT(*) AS count FROM courses WHERE teacher_id = ? AND deleted_at IS NULL").bind(session.user_id).first()
           : { count: (rows.results || []).length };
@@ -1622,6 +1614,149 @@ export default {
         return json({ ok: true, lesson: { id, name: `${lesson.name} - نسخة`, status: "draft" } }, 201, cors);
       }
 
+      if (url.pathname === "/api/lessons/sync-local" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const body = await readJson(request);
+        if (!Array.isArray(body.lessons) || body.lessons.length > 100) {
+          return json({ error: "lessons must be an array with no more than 100 entries" }, 400, cors);
+        }
+        const synced = [];
+        for (const local of body.lessons) {
+          if (!local || typeof local !== "object" || Array.isArray(local)) continue;
+          const localId = String(local.id || "").trim();
+          const name = String(local.name || "").trim();
+          const description = String(local.description || "").trim();
+          if (!localId || localId.length > 160 || !name || name.length > 120 || description.length > 2000) {
+            return json({ error: "Each local lesson needs an id, a name of 1 to 120 characters, and a description no longer than 2000 characters" }, 400, cors);
+          }
+          const sourcePages = Array.isArray(local.pages)
+            ? local.pages
+            : lessonContentParts(local.html).map((html, index) => ({
+                id: `${localId}-page-${index + 1}`,
+                title: `صفحة ${index + 1}`,
+                pageType: "html",
+                html,
+              }));
+          if (sourcePages.length > 100) return json({ error: `Lesson "${name}" has more than 100 pages` }, 413, cors);
+          if (sourcePages.some((page) => !page || typeof page !== "object" || Array.isArray(page))) {
+            return json({ error: `Lesson "${name}" contains an invalid page` }, 400, cors);
+          }
+          const pageData = JSON.stringify({
+            pages: sourcePages,
+            summary: local.summary && typeof local.summary === "object" ? local.summary : {},
+            book: local.book && typeof local.book === "object" ? local.book : {},
+          });
+          if (new TextEncoder().encode(pageData).byteLength > 10 * 1024 * 1024) {
+            return json({ error: `Lesson "${name}" is too large to synchronize (10 MB limit)` }, 413, cors);
+          }
+
+          const rawDate = String(local.publishAt || local.date || "").trim();
+          const parsedDate = rawDate ? Date.parse(rawDate.length === 10 ? `${rawDate}T00:00:00.000Z` : rawDate) : Number.NaN;
+          const futureDate = Number.isFinite(parsedDate) && parsedDate > Date.now();
+          const status = ["published", "draft", "scheduled", "archived"].includes(local.status)
+            ? local.status
+            : local.hidden === true || local.visibility === "draft"
+              ? "draft"
+              : futureDate ? "scheduled" : "published";
+          const publishAt = status === "scheduled" && Number.isFinite(parsedDate)
+            ? new Date(parsedDate).toISOString()
+            : null;
+          if (status === "scheduled" && !publishAt) {
+            return json({ error: `Lesson "${name}" needs a valid publication date` }, 400, cors);
+          }
+          const availableAt = String(local.availableAt || "").trim() || null;
+          if (availableAt && !Number.isFinite(Date.parse(availableAt))) {
+            return json({ error: `Lesson "${name}" has an invalid availability date` }, 400, cors);
+          }
+          const courseId = String(local.courseId || local.course_id || "").trim() || null;
+          if (courseId) {
+            const course = await env.DB.prepare("SELECT id FROM courses WHERE id = ? AND teacher_id = ? AND deleted_at IS NULL")
+              .bind(courseId, session.user_id).first();
+            if (!course) return json({ error: `Unit not found while synchronizing lesson "${name}"` }, 404, cors);
+          }
+          const legacyLocalId = localId;
+          const current = await env.DB.prepare(
+            "SELECT id, course_id FROM lessons WHERE teacher_id = ? AND legacy_local_id = ?",
+          ).bind(session.user_id, legacyLocalId).first();
+          const cloudId = current?.id || randomId("lesson-");
+          const lessonValues = [
+            courseId || current?.course_id || null,
+            session.user_id,
+            name,
+            description || null,
+            status,
+            publishAt,
+            Number.isInteger(Number(local.sortOrder)) && Number(local.sortOrder) >= 0 && Number(local.sortOrder) <= 10000
+              ? Number(local.sortOrder)
+              : 0,
+            String(local.coverPath || "").trim() || null,
+            String(local.stage || "").trim() || null,
+            String(local.level || "").trim() || null,
+            Number.isInteger(Number(local.lessonNumber)) && Number(local.lessonNumber) >= 0 && Number(local.lessonNumber) <= 10000
+              ? Number(local.lessonNumber)
+              : null,
+            Number.isInteger(Number(local.durationMinutes)) && Number(local.durationMinutes) >= 0 && Number(local.durationMinutes) <= 1440
+              ? Number(local.durationMinutes)
+              : null,
+            String(local.objectives || "").trim() || null,
+            ["beginner", "medium", "advanced"].includes(local.difficulty) ? local.difficulty : "medium",
+            String(local.prerequisites || "").trim() || null,
+            availableAt,
+            String(local.summaryText || local.summary?.concepts || "").trim() || null,
+            String(local.referenceName || "").trim() || null,
+            String(local.referenceUrl || "").trim() || null,
+            legacyLocalId,
+          ];
+          const statements = current
+            ? [env.DB.prepare(`
+                UPDATE lessons SET course_id = ?, name = ?, description = ?, status = ?, publish_at = ?,
+                  sort_order = ?, cover_path = ?, stage = ?, level = ?, lesson_number = ?, duration_minutes = ?,
+                  objectives = ?, difficulty = ?, prerequisites = ?, available_at = ?, summary_text = ?,
+                  reference_name = ?, reference_url = ?, updated_at = ?
+                WHERE id = ? AND teacher_id = ?
+              `).bind(
+                lessonValues[0], lessonValues[2], lessonValues[3], lessonValues[4], lessonValues[5],
+                lessonValues[6], lessonValues[7], lessonValues[8], lessonValues[9], lessonValues[10],
+                lessonValues[11], lessonValues[12], lessonValues[13], lessonValues[14], lessonValues[15],
+                lessonValues[16], lessonValues[17], lessonValues[18], new Date().toISOString(), cloudId, session.user_id,
+              )]
+            : [env.DB.prepare(`
+                INSERT INTO lessons (
+                  id, course_id, teacher_id, name, description, mode, status, publish_at, sort_order,
+                  cover_path, stage, level, lesson_number, duration_minutes, objectives, difficulty,
+                  prerequisites, available_at, summary_text, reference_name, reference_url, legacy_local_id
+                ) VALUES (?, ?, ?, ?, ?, 'html', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              `).bind(
+                cloudId,
+                ...lessonValues,
+              )];
+          statements.push(env.DB.prepare("DELETE FROM lesson_sections WHERE lesson_id = ?").bind(cloudId));
+          statements.push(env.DB.prepare("DELETE FROM lesson_blocks WHERE lesson_id = ? AND block_type = 'legacy_pages'").bind(cloudId));
+          sourcePages.forEach((page, index) => {
+            const content = typeof page?.html === "string" ? page.html.slice(0, 50000) : "";
+            if (!content.trim()) return;
+            statements.push(env.DB.prepare(`
+              INSERT INTO lesson_sections (id, lesson_id, title, content_html, sort_order)
+              VALUES (?, ?, ?, ?, ?)
+            `).bind(
+              randomId("section-"),
+              cloudId,
+              String(page.title || `${name} — ${index + 1}`).slice(0, 200),
+              content,
+              index,
+            ));
+          });
+          statements.push(env.DB.prepare(`
+            INSERT INTO lesson_blocks (id, lesson_id, block_type, content_json, sort_order)
+            VALUES (?, ?, 'legacy_pages', ?, 0)
+          `).bind(randomId("block-"), cloudId, pageData));
+          await env.DB.batch(statements);
+          synced.push({ localId, id: cloudId, name, status });
+        }
+        return json({ ok: true, lessons: synced }, 200, cors);
+      }
+
       if (url.pathname === "/api/lessons" && request.method === "GET") {
         const session = await getSession(env, request);
         if (!session) return json({ error: "Authentication required" }, 401, cors);
@@ -1645,12 +1780,19 @@ export default {
             JOIN students s ON s.teacher_id = l.teacher_id
             LEFT JOIN lesson_progress lp ON lp.lesson_id = l.id AND lp.student_id = s.id
             LEFT JOIN courses c ON c.id = l.course_id AND c.teacher_id = l.teacher_id
+            LEFT JOIN books b ON b.id = c.book_id AND b.teacher_id = c.teacher_id
             WHERE s.id = ? AND (
                 l.deleted_at IS NULL
               ) AND (
                 l.status = 'published'
                 OR (l.status = 'scheduled' AND l.publish_at IS NOT NULL AND l.publish_at <= ?)
               )
+              AND (l.course_id IS NULL OR (
+                c.status = 'published' AND c.deleted_at IS NULL
+                AND (c.book_id IS NULL OR (b.id IS NOT NULL AND b.status = 'published' AND b.deleted_at IS NULL))
+              ))
+              AND (b.stage IS NULL OR b.stage = '' OR b.stage = s.stage)
+              AND (b.level IS NULL OR b.level = '' OR b.level = s.level)
               AND (l.stage IS NULL OR l.stage = '' OR l.stage = s.stage)
               AND (l.level IS NULL OR l.level = '' OR l.level = s.level)
               AND (
@@ -1810,10 +1952,18 @@ export default {
               FROM lessons l
               JOIN students s ON s.teacher_id = l.teacher_id
               LEFT JOIN lesson_progress lp ON lp.lesson_id = l.id AND lp.student_id = s.id
+              LEFT JOIN courses c ON c.id = l.course_id AND c.teacher_id = l.teacher_id
+              LEFT JOIN books b ON b.id = c.book_id AND b.teacher_id = c.teacher_id
               WHERE l.id = ? AND l.deleted_at IS NULL AND s.id = ? AND (
                   l.status = 'published'
                   OR (l.status = 'scheduled' AND l.publish_at IS NOT NULL AND l.publish_at <= ?)
                 )
+                  AND (l.course_id IS NULL OR (
+                    c.status = 'published' AND c.deleted_at IS NULL
+                    AND (c.book_id IS NULL OR (b.id IS NOT NULL AND b.status = 'published' AND b.deleted_at IS NULL))
+                  ))
+                  AND (b.stage IS NULL OR b.stage = '' OR b.stage = s.stage)
+                  AND (b.level IS NULL OR b.level = '' OR b.level = s.level)
                   AND (l.stage IS NULL OR l.stage = '' OR l.stage = s.stage)
                   AND (l.level IS NULL OR l.level = '' OR l.level = s.level)
                 AND (
@@ -1839,16 +1989,26 @@ export default {
           ? await env.DB.prepare("SELECT class_id FROM lesson_classes WHERE lesson_id = ?")
               .bind(lessonId).all()
           : { results: [] };
+        const lessonBlocks = (blocks.results || []).flatMap((block) => {
+          const content = JSON.parse(block.content_json);
+          if (block.block_type === "legacy_pages" && session.role === "student") {
+            const now = Date.now();
+            content.pages = (Array.isArray(content.pages) ? content.pages : []).filter((page) =>
+              page && page.hidden !== true
+              && (!page.availableAt || !Number.isFinite(Date.parse(page.availableAt)) || Date.parse(page.availableAt) <= now));
+          }
+          return [{
+            id: block.id,
+            type: block.block_type,
+            ...content,
+            sort_order: block.sort_order,
+          }];
+        });
         return json({
           lesson,
           sections: sections.results || [],
           resources: resources.results || [],
-          blocks: (blocks.results || []).map((block) => ({
-            id: block.id,
-            type: block.block_type,
-            ...JSON.parse(block.content_json),
-            sort_order: block.sort_order,
-          })),
+          blocks: lessonBlocks,
           classIds: (classIds.results || []).map((row) => row.class_id),
         }, 200, cors);
       }

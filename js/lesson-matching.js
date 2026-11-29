@@ -77,7 +77,7 @@ function getMatchingSession(page, question, reset = false) {
 }
 
 function matchingQuestionData(element) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   const page = lesson && getLessonPages(lesson).find((item) => item.id === element.dataset.pageId);
   const question = page?.matchingQuestions.find((item) => item.id === element.dataset.questionId);
   return lesson && page && question ? { lesson, page, question } : null;
@@ -452,7 +452,7 @@ function removeMatchingFormCard(target) {
 }
 
 function openLessonPageMatchingForm(pageId, questionId = "") {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson || state.role !== "teacher" || readerMode !== "edit") return;
   const page = ensureLessonPages(lesson).find((item) => item.id === pageId);
   if (!page) {
@@ -588,7 +588,7 @@ function openLessonPageMatchingForm(pageId, questionId = "") {
 }
 
 function deleteLessonPageMatching(pageId, questionId) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson || state.role !== "teacher" || readerMode !== "edit") return;
   const page = ensureLessonPages(lesson).find((item) => item.id === pageId);
   if (!page || !Array.isArray(page.matchingQuestions)) return;
@@ -605,7 +605,7 @@ function deleteLessonPageMatching(pageId, questionId) {
 }
 
 function shuffleLessonPageMatching(pageId, questionId) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson || state.role !== "teacher" || readerMode !== "edit") return;
   const page = ensureLessonPages(lesson).find((item) => item.id === pageId);
   const question = page?.matchingQuestions?.find((item) => item.id === questionId);
