@@ -10,7 +10,7 @@ function renderEditorMatchingQuestions(page) {
       <button class="button small" data-action="add-page-matching" data-page-id="${escapeHTML(page.id)}">＋ إنشاء سؤال مزاوجة</button>
     </div>
     <div class="editor-matching-list">${questions.map((question, index) => `<article class="editor-matching-item">
-      <div><strong>${index + 1}. ${escapeHTML(question.title)}</strong><span>${question.sectionA.length} بطاقات في A و${question.sectionB.length} في B</span></div>
+      <div><strong>${index + 1}. ${escapeHTML(question.title)}</strong><span>${question.sectionA.length} زوجًا · ${question.sectionB.length - question.sectionA.length} عناصر مشتتة · ${Number(question.pairPoints || 1)} درجة لكل زوج</span></div>
       <div class="card-actions">
         <button class="button small secondary" data-action="edit-page-matching" data-page-id="${escapeHTML(page.id)}" data-question-id="${escapeHTML(question.id)}">تحرير</button>
         ${question.sectionB.length > 1 ? `<button class="button small secondary" data-action="shuffle-page-matching-editor" data-page-id="${escapeHTML(page.id)}" data-question-id="${escapeHTML(question.id)}">ترتيب B عشوائيًا</button>` : ""}
@@ -22,28 +22,12 @@ function renderEditorMatchingQuestions(page) {
 
 function renderLessonPageMatching(page) {
   const questions = (page.matchingQuestions || []).filter((question) =>
-    question.sectionA.length >= 1 && question.sectionB.length >= 1
+    question.sectionA.length >= 1 && question.sectionB.length >= question.sectionA.length
   );
   if (!questions.length) return "";
   return `<section class="lesson-page-matching" aria-label="أسئلة المزاوجة">
     <h2>أسئلة المزاوجة</h2>
-    ${questions.map((question) => `<article class="page-matching-question" data-question-id="${escapeHTML(question.id)}">
-      <h3>${escapeHTML(question.title)}</h3>
-      <p class="page-matching-instructions">اختر بطاقة من القسم A، ثم اختر ما يناسبها من القسم B.</p>
-      <div class="page-matching-sections">
-        <section class="page-matching-side" aria-label="القسم A"><h4>القسم A</h4>
-          <div class="matching-card-list" data-side="a">${question.sectionA.map((card) => `<button type="button" class="matching-card matching-card-a" data-action="matching-card" data-side="a" data-card-id="${escapeHTML(card.id)}" data-match-id="${escapeHTML(question.matches[card.id])}">
-            ${card.image ? `<img src="${escapeHTML(card.image)}" alt="">` : ""}<span>${escapeHTML(card.text)}</span>
-          </button>`).join("")}</div>
-        </section>
-        <section class="page-matching-side" aria-label="القسم B"><div class="page-matching-side-heading"><h4>القسم B</h4>${question.sectionB.length > 1 ? `<button type="button" class="button small secondary" data-action="shuffle-page-matching">ترتيب عشوائي</button>` : ""}</div>
-          <div class="matching-card-list" data-side="b">${question.sectionB.map((card) => `<button type="button" class="matching-card" data-action="matching-card" data-side="b" data-card-id="${escapeHTML(card.id)}">
-            ${card.image ? `<img src="${escapeHTML(card.image)}" alt="">` : ""}<span>${escapeHTML(card.text)}</span>
-          </button>`).join("")}</div>
-        </section>
-      </div>
-      <p class="page-matching-feedback" role="status" aria-live="polite">ابدأ باختيار بطاقة من القسم A.</p>
-    </article>`).join("")}
+    ${questions.map((question) => renderLessonMatchingQuestion(page, question)).join("")}
   </section>`;
 }
 
@@ -54,7 +38,12 @@ function renderMatchingFormCard(side, card) {
     <label class="field"><span>نص البطاقة</span><input data-matching-card-text maxlength="300" value="${escapeHTML(card.text || "")}" required></label>
     <label class="field"><span>صورة البطاقة (اختياري)</span><input type="file" data-matching-card-image accept="image/png,image/jpeg,image/gif,image/webp">
       ${card.image ? `<img class="matching-form-image-preview" src="${escapeHTML(card.image)}" alt="الصورة الحالية للبطاقة">` : ""}
+      ${card.image ? `<label class="matching-form-option"><input type="checkbox" data-matching-remove-image><span>إزالة الصورة الحالية</span></label>` : ""}
       <small class="help-text">${card.imageName ? `الصورة الحالية: ${escapeHTML(card.imageName)}. ` : ""}PNG أو JPEG أو GIF أو WebP، بحد أقصى 1 ميغابايت.</small>
+    </label>
+    <label class="field"><span>صوت البطاقة (اختياري)</span><input type="file" data-matching-card-audio accept="audio/*">
+      ${card.audio ? `<audio class="matching-form-audio-preview" controls preload="none" src="${escapeHTML(card.audio)}"></audio><label class="matching-form-option"><input type="checkbox" data-matching-remove-audio><span>إزالة الصوت الحالي</span></label>` : ""}
+      <small class="help-text">${card.audioName ? `الصوت الحالي: ${escapeHTML(card.audioName)}. ` : ""}الحد الأقصى 1.5 ميغابايت.</small>
     </label>
     ${side === "a" ? `<label class="field"><span>المطابقة في القسم B</span><select data-matching-card-link required><option value="">اختر البطاقة المناسبة</option></select></label>` : ""}
   </article>`;
@@ -63,7 +52,7 @@ function renderMatchingFormCard(side, card) {
 function matchingFormSideMarkup(side, cards) {
   const title = side === "a" ? "القسم A" : "القسم B";
   return `<section class="matching-form-side" data-matching-side="${side}">
-    <div class="matching-form-side-heading"><h3>${title}</h3><button type="button" class="button small secondary" data-action="add-matching-form-card" data-side="${side}">＋ إضافة بطاقة</button></div>
+    <div class="matching-form-side-heading"><div><h3>${title}</h3>${side === "b" ? `<small>اترك بعض بطاقات B بلا ربط لتظهر كعناصر مشتتة.</small>` : ""}</div><button type="button" class="button small secondary" data-action="add-matching-form-card" data-side="${side}">＋ إضافة عنصر</button></div>
     <div class="matching-form-cards">${cards.map((card) => renderMatchingFormCard(side, card)).join("")}</div>
   </section>`;
 }

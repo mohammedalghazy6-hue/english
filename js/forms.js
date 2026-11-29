@@ -41,6 +41,7 @@ function openModal(title, body, onSubmit) {
 }
 
 function closeModal() {
+  if (typeof cleanupLessonAudioRecorder === "function") cleanupLessonAudioRecorder();
   if ($(".task-audio-question", $("#modal-root"))) resetTaskRecording();
   $("#modal-root").innerHTML = "";
   const invoker = modalInvoker;

@@ -283,6 +283,16 @@ test("local Worker integration QA", { timeout: 180_000 }, async (t) => {
     assert.equal(upload.response.status, 201);
     mediaId = upload.data.media.id;
 
+    for (const [mimeType, filename] of [["audio/mp4", "recording.m4a"], ["audio/webm", "recording.webm"]]) {
+      const audioUpload = await api("/api/media?visibility=public", {
+        method: "PUT",
+        cookie: teacherCookie,
+        headers: { "Content-Type": mimeType, "X-Itqan-Filename": filename },
+        body: new Uint8Array(16).fill(1),
+      });
+      assert.equal(audioUpload.response.status, 201, `${mimeType} uploads should be accepted`);
+    }
+
     const orphanUpload = await api("/api/media?visibility=private", {
       method: "PUT",
       cookie: teacherCookie,

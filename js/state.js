@@ -58,7 +58,7 @@ function createDemoState() {
       { id: "question-1", prompt: "ما نوع الجملة التي تبدأ باسم؟", type: "اختيار من متعدد", answers: ["جملة اسمية", "جملة فعلية", "شبه جملة"], correct: "جملة اسمية", alternatives: "", explanation: "تبدأ الجملة الاسمية باسم.", references: "أساسيات قواعد اللغة" },
       { id: "question-2", prompt: "تبدأ الجملة الفعلية بفعل.", type: "صح أو خطأ", answers: ["صح", "خطأ"], correct: "صح", alternatives: "", explanation: "", references: "" },
     ],
-    lessonReader: { bookmarks: {}, notes: {}, positions: {}, preferences: {} },
+    lessonReader: { bookmarks: {}, notes: {}, positions: {}, preferences: {}, audioProgress: {} },
     settings: Object.fromEntries(Object.values(SETTINGS_CATALOG).flat(2).map((item) => [item.key, item.value])),
     scores,
     notifications: [
@@ -122,6 +122,9 @@ if (!state.lessonReader.bookmarks || typeof state.lessonReader.bookmarks !== "ob
 if (!state.lessonReader.notes || typeof state.lessonReader.notes !== "object") state.lessonReader.notes = {};
 if (!state.lessonReader.positions || typeof state.lessonReader.positions !== "object") state.lessonReader.positions = {};
 if (!state.lessonReader.preferences || typeof state.lessonReader.preferences !== "object") state.lessonReader.preferences = {};
+if (!state.lessonReader.audioProgress || typeof state.lessonReader.audioProgress !== "object") state.lessonReader.audioProgress = {};
+if (!state.lessonReader.flashcardReviews || typeof state.lessonReader.flashcardReviews !== "object") state.lessonReader.flashcardReviews = {};
+if (!state.lessonReader.flashcardMissed || typeof state.lessonReader.flashcardMissed !== "object") state.lessonReader.flashcardMissed = {};
 if (!Array.isArray(state.bookTemplates)) state.bookTemplates = [];
 if (!state.lessonFonts || typeof state.lessonFonts !== "object") state.lessonFonts = {};
 LESSON_EDITOR_FONTS.forEach((font) => {
@@ -215,6 +218,18 @@ function isLessonAudioDataUrl(value) {
   return /^data:audio\/(?:mpeg|mp3|wav|x-wav|ogg|webm|aac|mp4|m4a|x-m4a|flac);base64,[a-z0-9+/]+={0,2}$/i.test(String(value || ""));
 }
 
+function isLessonAudioSource(value) {
+  return isLessonAudioDataUrl(value)
+    || Boolean(safeWebUrl(value))
+    || /^\/api\/media\/[A-Za-z0-9_-]{1,120}$/.test(String(value || ""));
+}
+
+function isLessonAudioCover(value) {
+  return isLessonImageDataUrl(value)
+    || Boolean(safeWebUrl(value))
+    || /^\/api\/media\/[A-Za-z0-9_-]{1,120}$/.test(String(value || ""));
+}
+
 function createLegacyLessonPages(lesson) {
   return splitLessonPages(lesson.html).map((html, index) => {
     const document = new DOMParser().parseFromString(html, "text/html");
@@ -247,6 +262,21 @@ function ensureLessonPages(lesson) {
     } : {}),
     html: typeof page?.html === "string" ? page.html : "",
     audio: isLessonAudioDataUrl(page?.audio) ? page.audio : "",
+    recordings: (Array.isArray(page?.recordings) ? page.recordings : page?.audio ? [{
+      id: `${page.id}-recording-legacy`,
+      title: page.title || "التسجيل الصوتي",
+      src: page.audio,
+    }] : []).filter((recording) => recording && isLessonAudioSource(recording.src)).map((recording, recordingIndex) => ({
+      id: typeof recording.id === "string" && /^[\w-]{1,120}$/.test(recording.id)
+        ? recording.id
+        : `${page.id}-recording-${recordingIndex + 1}`,
+      title: String(recording.title || `التسجيل ${recordingIndex + 1}`).slice(0, 120),
+      description: String(recording.description || "").slice(0, 500),
+      src: String(recording.src),
+      cover: isLessonAudioCover(recording.cover) ? String(recording.cover) : "",
+      transcript: String(recording.transcript || "").slice(0, 20000),
+      defaultSpeed: Math.max(0.5, Math.min(2, Number(recording.defaultSpeed) || 1)),
+    })),
     ...(typeof page?.text === "string" ? { text: page.text } : {}),
     textToSpeechEnabled: page?.textToSpeechEnabled === true,
     ...(typeof page?.sectionId === "string" ? { sectionId: page.sectionId } : {}),
@@ -287,8 +317,14 @@ function ensureLessonPages(lesson) {
         audio: isLessonAudioDataUrl(card.audio) ? card.audio : "",
         audioName: isLessonAudioDataUrl(card.audio) ? String(card.audioName || "") : "",
         speechEnabled: card.speechEnabled === true,
+        group: String(card.group || "").trim().slice(0, 80),
+        example: String(card.example || "").slice(0, 1000),
+        definition: String(card.definition || "").slice(0, 1500),
+        note: String(card.note || "").slice(0, 1000),
       }];
     }),
+    flashcardDirection: ["horizontal", "vertical"].includes(page?.flashcardDirection) ? page.flashcardDirection : "horizontal",
+    flashcardOrder: ["manual", "alphabetical", "random"].includes(page?.flashcardOrder) ? page.flashcardOrder : "manual",
     matchingQuestions: (Array.isArray(page?.matchingQuestions) ? page.matchingQuestions : []).flatMap((question, questionIndex) => {
       if (!question || typeof question !== "object") return [];
       const questionId = typeof question.id === "string" && question.id
@@ -311,6 +347,8 @@ function ensureLessonPages(lesson) {
             text: card.text.slice(0, 300),
             image: isLessonImageDataUrl(card.image) ? card.image : "",
             imageName: isLessonImageDataUrl(card.image) ? String(card.imageName || "") : "",
+            audio: isLessonAudioDataUrl(card.audio) ? card.audio : "",
+            audioName: isLessonAudioDataUrl(card.audio) ? String(card.audioName || "") : "",
           }];
         });
       };
@@ -332,6 +370,13 @@ function ensureLessonPages(lesson) {
         sectionA,
         sectionB,
         matches,
+        answerMode: ["select", "drag", "lines"].includes(question.answerMode) ? question.answerMode : "select",
+        pairType: ["general", "image-word", "word-translation", "question-answer", "term-definition"].includes(question.pairType)
+          ? question.pairType
+          : "general",
+        pairPoints: Math.min(100, Math.max(0.1, Number(question.pairPoints) || 1)),
+        immediateFeedback: question.immediateFeedback !== false,
+        randomizeOnAttempt: question.randomizeOnAttempt !== false,
       }];
     }),
     writtenQuestions: (Array.isArray(page?.writtenQuestions) ? page.writtenQuestions : []).flatMap((question, questionIndex) => {

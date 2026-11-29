@@ -67,6 +67,21 @@ document.addEventListener("change", (event) => {
     filterCloudStudents();
     return;
   }
+  if (event.target.matches("[data-flashcard-group]")) {
+    updateLessonFlashcardGroup(event.target);
+    return;
+  }
+  if (event.target.matches("[data-flashcard-page-setting]")) {
+    updateLessonFlashcardPageSetting(event.target);
+    return;
+  }
+  if (event.target.matches("[data-import-page-flashcards]")) {
+    const file = event.target.files?.[0];
+    const pageId = event.target.dataset.importPageFlashcards;
+    event.target.value = "";
+    if (file) importLessonPageFlashcards(file, pageId);
+    return;
+  }
   if (event.target.matches("[data-assignment-type-select]")) {
     updateAssignmentTaskTypePanels(event.target.form);
     return;
@@ -82,6 +97,31 @@ document.addEventListener("change", (event) => {
   if (event.target.matches("[data-reader-background]")) {
     if (!Object.prototype.hasOwnProperty.call(READER_BACKGROUNDS, event.target.value)) return;
     setReaderPreference("background", event.target.value);
+    return;
+  }
+  if (event.target.matches("[data-audio-source-mode]")) {
+    updateAudioRecordingSourcePanels(event.target);
+    return;
+  }
+  if (event.target.matches("[data-audio-speed]")) {
+    const audio = $("audio[data-lesson-audio]", event.target.closest("[data-audio-card]"));
+    if (audio) audio.playbackRate = Math.max(0.5, Math.min(2, Number(event.target.value) || 1));
+    return;
+  }
+  if (event.target.matches("[data-audio-loop]")) {
+    const audio = $("audio[data-lesson-audio]", event.target.closest("[data-audio-card]"));
+    if (audio) audio.loop = event.target.checked;
+    return;
+  }
+  if (event.target.matches("[data-audio-background]") && event.target.checked) {
+    const audio = $("audio[data-lesson-audio]", event.target.closest("[data-audio-card]"));
+    const card = event.target.closest("[data-audio-card]");
+    if (audio && navigator.mediaSession && window.MediaMetadata) {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: $("h2", card)?.textContent || "تسجيل الدرس",
+        artist: "منصة إتقان",
+      });
+    }
     return;
   }
   if (event.target.matches("[data-reader-page-input]")) {
@@ -146,27 +186,6 @@ document.addEventListener("change", (event) => {
   if (event.target.matches("#lesson-rich-image")) {
     insertLessonRichImage(event.target.files?.[0], event.target.dataset.pageId);
     event.target.value = "";
-    return;
-  }
-  if (event.target.matches("[data-editor-audio]")) {
-    const file = event.target.files?.[0];
-    const lesson = state.lessons.find((item) => item.id === activeLessonId);
-    const page = lesson && getLessonPages(lesson).find((item) => item.id === $(".lesson-editor-content")?.dataset.pageId);
-    event.target.value = "";
-    if (!page || !file) return;
-    if (!/^audio\/(?:mpeg|mp3|wav|x-wav|ogg|webm|aac|mp4|m4a|x-m4a|flac)$/i.test(file.type)) {
-      notify("اختر ملفًا صوتيًا بصيغة MP3 أو WAV أو OGG أو AAC.");
-      return;
-    }
-    if (file.size > 1_500_000) {
-      notify("الحد الأقصى لحجم الملف الصوتي 1.5 ميغابايت.");
-      return;
-    }
-    readSmallFile(file, 1_500_000).then((source) => {
-      if (!isLessonAudioDataUrl(source)) throw new Error("تعذر قراءة الملف الصوتي.");
-      page.audio = source;
-      if (save()) { render(); notify("تم حفظ الملف الصوتي."); }
-    }).catch((error) => notify(error.message));
     return;
   }
   if (event.target.matches("[data-editor-format]")) {
@@ -455,6 +474,62 @@ document.addEventListener("input", (event) => {
     if (list && empty) empty.hidden = !query || list.querySelectorAll(".searchable-card:not([hidden])").length > 0;
   });
 
+});
+
+document.addEventListener("input", (event) => {
+  if (event.target.matches("[data-audio-seek]")) {
+    const card = event.target.closest("[data-audio-card]");
+    const audio = $("audio[data-lesson-audio]", card);
+    if (!audio || !Number.isFinite(audio.duration)) return;
+    audio.currentTime = Math.min(audio.duration, Math.max(0, Number(event.target.value) || 0));
+    const label = $("[data-audio-time]", card);
+    if (label) label.textContent = `${formatLessonAudioTime(audio.currentTime)} / ${formatLessonAudioTime(audio.duration)}`;
+    return;
+  }
+  if (event.target.matches("[data-audio-volume]")) {
+    const audio = $("audio[data-lesson-audio]", event.target.closest("[data-audio-card]"));
+    if (audio) audio.volume = Math.max(0, Math.min(1, Number(event.target.value)));
+  }
+});
+
+["loadedmetadata", "play", "timeupdate", "pause", "ended"].forEach((eventName) => {
+  document.addEventListener(eventName, (event) => {
+    const audio = event.target;
+    if (!(audio instanceof HTMLAudioElement) || !audio.matches("[data-lesson-audio]")) return;
+    const card = audio.closest("[data-audio-card]");
+    if (eventName === "loadedmetadata") {
+      audio.playbackRate = Math.max(0.5, Math.min(2, Number(audio.dataset.defaultSpeed) || 1));
+      const speed = $("[data-audio-speed]", card);
+      if (speed) speed.value = String(audio.playbackRate);
+      const seek = $("[data-audio-seek]", card);
+      if (seek) {
+        seek.max = String(audio.duration || 0);
+        const resumePosition = Math.min(Math.max(0, Number(audio.dataset.resumePosition) || 0), Math.max(0, audio.duration - 0.1));
+        if (resumePosition) audio.currentTime = resumePosition;
+      }
+      lessonAudioLastPositions.set(audio, audio.currentTime);
+    }
+    if (eventName === "play" && audio.currentTime === 0) lessonAudioLastPositions.set(audio, 0);
+    if (eventName === "play" && $("[data-audio-background]", card)?.checked && navigator.mediaSession && window.MediaMetadata) {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: $("h2", card)?.textContent || "تسجيل الدرس",
+        artist: "منصة إتقان",
+      });
+    }
+    if (eventName === "timeupdate") {
+      const segmentEnd = lessonAudioSegmentEnds.get(audio);
+      if (Number.isFinite(segmentEnd) && audio.currentTime >= segmentEnd) {
+        lessonAudioSegmentEnds.delete(audio);
+        audio.pause();
+        audio.currentTime = segmentEnd;
+      }
+    }
+    const seek = $("[data-audio-seek]", card);
+    if (seek && eventName !== "loadedmetadata") seek.value = String(audio.currentTime || 0);
+    const timeLabel = $("[data-audio-time]", card);
+    if (timeLabel) timeLabel.textContent = `${formatLessonAudioTime(audio.currentTime)} / ${formatLessonAudioTime(audio.duration)}`;
+    saveLessonAudioProgress(audio, ["pause", "ended"].includes(eventName));
+  }, true);
 });
 
 document.addEventListener("selectionchange", rememberEditorSelection);

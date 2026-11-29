@@ -65,34 +65,8 @@ function buildPinterestWidgets() {
   document.body.append(script);
 }
 
-function renderLessonPageFlashcards(page) {
-  const cards = (page.flashcards || []).filter((card) =>
-    card.text && card.translation
-    && (!card.image || isLessonImageDataUrl(card.image))
-    && (!card.imageUrl || safeWebUrl(card.imageUrl))
-    && (!card.audio || isLessonAudioDataUrl(card.audio))
-  );
-  if (!cards.length) return "";
-  return `<section class="lesson-page-flashcards" aria-label="بطاقات تفاعلية">
-    <h2>بطاقات تفاعلية</h2>
-    <div class="lesson-page-flashcard-grid">${cards.map((card) => `<article class="page-flashcard">
-      <div class="page-flashcard-scene">
-        <div class="page-flashcard-face page-flashcard-front" lang="en" dir="ltr">
-          ${card.image || card.imageUrl ? `<img src="${escapeHTML(card.image || card.imageUrl)}" alt="${escapeHTML(card.text)}" loading="lazy" decoding="async">` : ""}
-          ${card.audio || card.speechEnabled
-            ? `<button type="button" class="page-flashcard-text" data-action="play-page-flashcard-audio" data-flashcard-text="${escapeHTML(card.text)}" aria-label="${card.audio ? "تشغيل صوت" : "نطق"} ${escapeHTML(card.text)}">${escapeHTML(card.text)}</button>`
-            : `<p>${escapeHTML(card.text)}</p>`}
-        </div>
-        <div class="page-flashcard-face page-flashcard-back" aria-hidden="true">
-          <span>الترجمة</span><p>${escapeHTML(card.translation)}</p>
-        </div>
-      </div>
-      <div class="page-flashcard-actions">
-        <button class="button small secondary" data-action="flip-page-flashcard" aria-pressed="false">عرض الترجمة</button>
-        ${card.audio ? `<audio preload="none" src="${escapeHTML(card.audio)}" aria-label="صوت ${escapeHTML(card.text)}"></audio>` : ""}
-      </div>
-    </article>`).join("")}</div>
-  </section>`;
+function renderLessonPageFlashcards(page, lesson) {
+  return renderInteractiveLessonFlashcards(page, lesson);
 }
 
 function youtubeIframeMarkup(videoId, title) {
@@ -113,6 +87,408 @@ function renderLessonYoutubePage(page, zoom) {
   </article>`;
 }
 
+function lessonAudioProgressKey(lessonId, pageId, recordingId) {
+  const userId = state.currentStudentId || state.cloudUser?.id || "local";
+  return `${state.role}:${userId}:${lessonId}:${pageId}:${recordingId}`;
+}
+
+function getLessonAudioProgress(lessonId, pageId, recordingId) {
+  const key = lessonAudioProgressKey(lessonId, pageId, recordingId);
+  const progress = state.lessonReader.audioProgress[key];
+  return progress && typeof progress === "object" ? progress : { position: 0, listenedSeconds: 0, percent: 0 };
+}
+
+function formatLessonAudioTime(seconds) {
+  const value = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
+  return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
+}
+
+function renderLessonAudioPlayer(lesson, page, recording) {
+  const saved = getLessonAudioProgress(lesson.id, page.id, recording.id);
+  const percent = Math.max(0, Math.min(100, Number(saved.percent) || 0));
+  return `<article class="lesson-audio-recording" data-audio-card>
+    ${recording.cover ? `<img class="lesson-audio-cover" src="${escapeHTML(recording.cover)}" alt="غلاف ${escapeHTML(recording.title)}" loading="lazy">` : ""}
+    <div class="lesson-audio-recording-heading"><h2>${escapeHTML(recording.title)}</h2>${recording.description ? `<p>${escapeHTML(recording.description)}</p>` : ""}</div>
+    <audio class="lesson-audio-player" controls preload="none" src="${escapeHTML(recording.src)}"
+      data-lesson-audio data-lesson-id="${escapeHTML(lesson.id)}" data-page-id="${escapeHTML(page.id)}"
+      data-recording-id="${escapeHTML(recording.id)}" data-default-speed="${recording.defaultSpeed}"
+      data-resume-position="${Math.max(0, Number(saved.position) || 0)}">المتصفح لا يدعم تشغيل الصوت.</audio>
+    <div class="lesson-audio-controls">
+      <label>التقديم والتأخير <input type="range" min="0" max="0" value="0" step="0.1" data-audio-seek aria-label="تقديم أو تأخير التسجيل"></label>
+      <span data-audio-time>0:00 / 0:00</span>
+      <label>مستوى الصوت <input type="range" min="0" max="1" value="1" step="0.05" data-audio-volume aria-label="مستوى الصوت"></label>
+      <label>سرعة التشغيل <select data-audio-speed aria-label="سرعة التشغيل">${[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((speed) => `<option value="${speed}" ${speed === recording.defaultSpeed ? "selected" : ""}>${speed}×</option>`).join("")}</select></label>
+      <label class="lesson-audio-check"><input type="checkbox" data-audio-loop> تكرار التسجيل</label>
+      <label class="lesson-audio-check"><input type="checkbox" data-audio-background checked> السماح بالتشغيل بالخلفية عند دعم المتصفح</label>
+    </div>
+    <div class="lesson-audio-listen-progress"><progress value="${percent}" max="100" data-audio-progress aria-label="نسبة الاستماع"></progress><span data-audio-listened>${percent}% استماع</span></div>
+    <div class="lesson-audio-segment">
+      <label>من (ثانية) <input type="number" min="0" step="1" value="0" data-audio-segment-start></label>
+      <label>إلى (ثانية) <input type="number" min="1" step="1" value="10" data-audio-segment-end></label>
+      <button type="button" class="button small secondary" data-action="replay-audio-segment">إعادة المقطع</button>
+      <button type="button" class="button small secondary" data-action="analyze-audio-waveform">عرض الموجة الصوتية</button>
+    </div>
+    <canvas class="lesson-audio-waveform" data-audio-waveform hidden aria-label="الموجة الصوتية"></canvas>
+    ${recording.transcript ? `<details class="lesson-audio-transcript"><summary>النص المفرغ للتسجيل</summary><p>${escapeHTML(recording.transcript)}</p></details>` : ""}
+  </article>`;
+}
+
+function renderLessonAudioEditor(page) {
+  const recordings = page.recordings || [];
+  return `<div class="editor-page-type-tools lesson-audio-editor">
+    <div class="panel-header"><div><strong>التسجيلات الصوتية</strong><p class="help-text">أضف تسجيلات متعددة، واختر مصدرها، وأرفق بياناتها والنص المفرغ.</p></div><button type="button" class="button small" data-action="add-audio-recording" data-page-id="${escapeHTML(page.id)}">إضافة تسجيل</button></div>
+    ${recordings.length ? `<div class="lesson-audio-editor-list">${recordings.map((recording) => `<article class="lesson-audio-editor-item">
+      ${recording.cover ? `<img src="${escapeHTML(recording.cover)}" alt="" loading="lazy">` : ""}
+      <div><strong>${escapeHTML(recording.title)}</strong><p>${escapeHTML(recording.description || recording.src)}</p><small>سرعة افتراضية: ${recording.defaultSpeed}×</small></div>
+      <button type="button" class="button small secondary" data-action="edit-audio-recording" data-page-id="${escapeHTML(page.id)}" data-recording-id="${escapeHTML(recording.id)}">تعديل</button>
+      <button type="button" class="button small danger" data-action="delete-audio-recording" data-page-id="${escapeHTML(page.id)}" data-recording-id="${escapeHTML(recording.id)}">حذف</button>
+    </article>`).join("")}</div>` : `<span class="help-text">لم تتم إضافة تسجيلات. يدعم رفع الملفات حتى 10 ميغابايت عند الاتصال، والروابط المباشرة، ومكتبة الوسائط والتسجيل من المتصفح.</span>`}
+  </div>`;
+}
+
+let lessonAudioRecorder = null;
+let lessonAudioRecorderStream = null;
+let lessonAudioRecorderChunks = [];
+let lessonAudioRecorderBlob = null;
+let discardLessonAudioRecording = false;
+let lessonAudioMediaChoices = [];
+const lessonAudioLastPositions = new WeakMap();
+const lessonAudioSegmentEnds = new WeakMap();
+
+function updateAudioRecordingSourcePanels(select) {
+  const form = select?.form;
+  if (!form) return;
+  const mode = select.value;
+  form.querySelectorAll("[data-audio-source-panel]").forEach((panel) => {
+    panel.hidden = panel.dataset.audioSourcePanel !== mode;
+  });
+}
+
+async function openAudioRecordingForm(pageId, recordingId = "") {
+  if (state.role !== "teacher" || readerMode !== "edit") return;
+  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const page = lesson && getLessonPages(lesson).find((item) => item.id === pageId);
+  const recording = page?.recordings.find((item) => item.id === recordingId);
+  if (!page || (recordingId && !recording)) {
+    notify("تعذر العثور على الصفحة أو التسجيل.");
+    return;
+  }
+  lessonAudioMediaChoices = [];
+  if (state.sessionActive) {
+    try {
+      const { media = [] } = await cloudflareMedia();
+      lessonAudioMediaChoices = media.filter((item) =>
+        item.visibility === "public" && /^audio\/(?:mpeg|wav|x-wav|ogg|webm|aac|mp4|x-m4a)$/i.test(item.mime_type || ""));
+    } catch (error) {
+      notify(`تعذر تحميل مكتبة الوسائط: ${error.message || "خطأ غير معروف"}`);
+    }
+  }
+  const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+  const sourceOptions = `${recording ? `<option value="keep" selected>الاحتفاظ بمصدر التسجيل الحالي</option>` : ""}
+    <option value="file" ${recording ? "" : "selected"}>رفع ملف صوتي</option>
+    <option value="url">رابط صوت مباشر</option>
+    <option value="library" ${lessonAudioMediaChoices.length ? "" : "disabled"}>مكتبة الوسائط${lessonAudioMediaChoices.length ? "" : " (لا توجد ملفات عامة)"}</option>
+    ${canRecord ? `<option value="record">تسجيل من المتصفح</option>` : ""}`;
+  const mediaOptions = lessonAudioMediaChoices.map((item) =>
+    `<option value="${escapeHTML(item.id)}">${escapeHTML(item.name)} · ${escapeHTML(item.mime_type)}</option>`).join("");
+  const coverUrl = recording?.cover && !isLessonImageDataUrl(recording.cover) ? recording.cover : "";
+  openModal(recording ? "تعديل التسجيل الصوتي" : "إضافة تسجيل صوتي", `<form><div class="form-grid">
+    <div class="field full"><label>عنوان التسجيل</label><input name="title" value="${escapeHTML(recording?.title || "")}" maxlength="120" required></div>
+    <div class="field full"><label>وصف التسجيل</label><textarea name="description" maxlength="500">${escapeHTML(recording?.description || "")}</textarea></div>
+    <div class="field"><label>مصدر الصوت</label><select name="sourceMode" data-audio-source-mode>${sourceOptions}</select></div>
+    <div class="field full" data-audio-source-panel="file"><label>ملف صوتي</label><input type="file" name="audioFile" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/ogg,audio/webm,audio/aac,audio/mp4,audio/m4a,audio/x-m4a"></div>
+    <div class="field full" data-audio-source-panel="url" hidden><label>رابط صوت مباشر (HTTP أو HTTPS)</label><input name="audioUrl" type="url" value="${recording && safeWebUrl(recording.src) ? escapeHTML(recording.src) : ""}" maxlength="2048"></div>
+    <div class="field full" data-audio-source-panel="library" hidden><label>ملف من مكتبة الوسائط</label><select name="mediaId"><option value="">اختر ملفًا صوتيًا</option>${mediaOptions}</select></div>
+    <div class="field full" data-audio-source-panel="record" hidden><div class="card-actions"><button type="button" class="button small secondary" data-action="start-audio-recording">بدء التسجيل</button><button type="button" class="button small danger" data-action="stop-audio-recording" disabled>إيقاف التسجيل</button></div><p class="help-text" data-audio-recording-status>يتطلب التسجيل إذن استخدام الميكروفون.</p></div>
+    <div class="field"><label>صورة الغلاف (اختياري)</label><input type="file" name="coverFile" accept="image/png,image/jpeg,image/gif,image/webp"></div>
+    <div class="field"><label>رابط صورة الغلاف (اختياري)</label><input name="coverUrl" type="url" value="${escapeHTML(coverUrl)}" maxlength="2048"></div>
+    <div class="field"><label>سرعة التشغيل الافتراضية</label><select name="defaultSpeed">${[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((speed) => `<option value="${speed}" ${Number(recording?.defaultSpeed || 1) === speed ? "selected" : ""}>${speed}×</option>`).join("")}</select></div>
+    <div class="field full"><label>النص المفرغ للتسجيل (اختياري)</label><textarea name="transcript" rows="5" maxlength="20000">${escapeHTML(recording?.transcript || "")}</textarea></div>
+    <div class="form-actions"><button class="button" type="submit">حفظ التسجيل</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div>
+  </div></form>`, (data, form) => saveLessonAudioRecording(data, form, pageId, recordingId));
+  updateAudioRecordingSourcePanels($("[data-audio-source-mode]", $("#modal-root")));
+}
+
+function normalizeLessonAudioFile(file) {
+  if (!file) return null;
+  const extension = file.name?.split(".").pop()?.toLowerCase();
+  const extensionMime = { mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", webm: "audio/webm", aac: "audio/aac", m4a: "audio/mp4" }[extension];
+  const declaredType = file.type || extensionMime || "";
+  const type = { "audio/mp3": "audio/mpeg", "audio/m4a": "audio/mp4", "audio/x-m4a": "audio/mp4", "audio/x-wav": "audio/wav" }[declaredType] || declaredType;
+  if (!/^audio\/(?:mpeg|mp3|wav|x-wav|ogg|webm|aac|mp4|m4a|x-m4a|flac)$/i.test(type)) {
+    throw new Error("اختر ملفًا بصيغة MP3 أو WAV أو M4A أو OGG أو AAC أو WebM.");
+  }
+  return type === file.type ? file : new File([file], file.name || "audio-file", { type });
+}
+
+async function saveLessonAudioRecording(data, form, pageId, recordingId) {
+  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const page = lesson && getLessonPages(lesson).find((item) => item.id === pageId);
+  const existingIndex = page?.recordings.findIndex((item) => item.id === recordingId) ?? -1;
+  const existing = existingIndex >= 0 ? page.recordings[existingIndex] : null;
+  const title = String(data.get("title") || "").trim();
+  if (!page || !title) {
+    notify("أدخل عنوان التسجيل.");
+    return;
+  }
+  const mode = String(data.get("sourceMode") || "file");
+  let src = existing?.src || "";
+  try {
+    if (mode === "url") {
+      src = safeWebUrl(String(data.get("audioUrl") || "").trim());
+      if (!src) throw new Error("أدخل رابط صوت مباشر صالحًا يبدأ بـ HTTP أو HTTPS.");
+    } else if (mode === "library") {
+      const media = lessonAudioMediaChoices.find((item) => item.id === data.get("mediaId"));
+      if (!media) throw new Error("اختر ملفًا صوتيًا عامًا من مكتبة الوسائط.");
+      src = `/api/media/${encodeURIComponent(media.id)}`;
+    } else if (mode === "file" || mode === "record") {
+      const selectedFile = mode === "record" ? lessonAudioRecorderBlob : data.get("audioFile");
+      const file = normalizeLessonAudioFile(selectedFile);
+      if (!file) throw new Error(mode === "record" ? "سجّل الصوت وأوقف التسجيل أولًا." : "اختر ملفًا صوتيًا.");
+      if (file.size > 10 * 1024 * 1024) throw new Error("الحد الأقصى لحجم الملف الصوتي 10 ميغابايت.");
+      if (state.sessionActive && state.role === "teacher") {
+        const { media } = await cloudflareUploadMedia(file, title, "public");
+        if (!media?.id) throw new Error("لم يُرجع الخادم معرّف الملف المرفوع.");
+        src = `/api/media/${encodeURIComponent(media.id)}`;
+      } else {
+        const dataUrl = await readSmallFile(file, 1_500_000);
+        if (!isLessonAudioDataUrl(dataUrl)) throw new Error("تعذر قراءة الملف الصوتي.");
+        src = dataUrl;
+      }
+    } else if (mode !== "keep" || !existing) {
+      throw new Error("اختر مصدرًا صالحًا للتسجيل.");
+    }
+    let cover = existing?.cover || "";
+    const coverFile = data.get("coverFile");
+    if (coverFile instanceof File && coverFile.size) {
+      if (state.sessionActive && state.role === "teacher") {
+        const { media } = await cloudflareUploadMedia(coverFile, title, "public");
+        if (!media?.id) throw new Error("تعذر حفظ صورة غلاف التسجيل في مكتبة الوسائط.");
+        cover = `/api/media/${encodeURIComponent(media.id)}`;
+      } else {
+        cover = await prepareLessonImage(coverFile);
+      }
+    }
+    else if (String(data.get("coverUrl") || "").trim()) {
+      cover = safeWebUrl(String(data.get("coverUrl") || "").trim());
+      if (!cover) throw new Error("أدخل رابط صورة غلاف صالحًا.");
+    }
+    const previousAudio = page.audio;
+    const recording = {
+      id: existing?.id || `audio-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      title: title.slice(0, 120),
+      description: String(data.get("description") || "").trim().slice(0, 500),
+      src,
+      cover,
+      transcript: String(data.get("transcript") || "").slice(0, 20000),
+      defaultSpeed: Math.max(0.5, Math.min(2, Number(data.get("defaultSpeed")) || 1)),
+    };
+    if (existingIndex >= 0) page.recordings[existingIndex] = recording;
+    else page.recordings.push(recording);
+    page.audio = "";
+    if (!save()) {
+      if (existingIndex >= 0) page.recordings[existingIndex] = existing;
+      else page.recordings.pop();
+      page.audio = previousAudio;
+      return;
+    }
+    cleanupLessonAudioRecorder();
+    closeModal();
+    render();
+    notify(existing ? "تم تحديث التسجيل الصوتي." : "تمت إضافة التسجيل الصوتي.");
+  } catch (error) {
+    notify(error.message || "تعذر حفظ التسجيل الصوتي.");
+  }
+}
+
+async function startLessonAudioRecording() {
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    notify("التسجيل الصوتي غير مدعوم في هذا المتصفح.");
+    return;
+  }
+  try {
+    lessonAudioRecorderBlob = null;
+    lessonAudioRecorderChunks = [];
+    discardLessonAudioRecording = false;
+    lessonAudioRecorderStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (!$(".modal form", $("#modal-root"))) {
+      cleanupLessonAudioRecorder();
+      return;
+    }
+    const mimeType = ["audio/webm;codecs=opus", "audio/mp4"].find((type) => MediaRecorder.isTypeSupported(type));
+    lessonAudioRecorder = new MediaRecorder(lessonAudioRecorderStream, mimeType ? { mimeType } : undefined);
+    lessonAudioRecorder.addEventListener("dataavailable", (event) => {
+      if (event.data.size) lessonAudioRecorderChunks.push(event.data);
+    });
+    lessonAudioRecorder.addEventListener("stop", () => {
+      if (!discardLessonAudioRecording && lessonAudioRecorderChunks.length) {
+        lessonAudioRecorderBlob = new Blob(lessonAudioRecorderChunks, { type: lessonAudioRecorder.mimeType || "audio/webm" });
+        const status = $("[data-audio-recording-status]", $("#modal-root"));
+        if (status) status.textContent = `التسجيل جاهز للحفظ · ${Math.ceil(lessonAudioRecorderBlob.size / 1024)} كيلوبايت`;
+      }
+      const form = $(".modal form", $("#modal-root"));
+      const submit = form && $("button[type='submit']", form);
+      if (submit) submit.disabled = false;
+      const stop = $('[data-action="stop-audio-recording"]', $("#modal-root"));
+      if (stop) stop.disabled = true;
+      lessonAudioRecorderChunks = [];
+      lessonAudioRecorder = null;
+    });
+    lessonAudioRecorder.addEventListener("error", () => {
+      cleanupLessonAudioRecorder();
+      const form = $(".modal form", $("#modal-root"));
+      const submit = form && $("button[type='submit']", form);
+      if (submit) submit.disabled = false;
+      notify("حدث خطأ أثناء تسجيل الصوت.");
+    });
+    lessonAudioRecorder.start();
+    const status = $("[data-audio-recording-status]", $("#modal-root"));
+    if (status) status.textContent = "جارٍ التسجيل… أوقف التسجيل قبل الحفظ.";
+    $('[data-action="start-audio-recording"]', $("#modal-root")).disabled = true;
+    $('[data-action="stop-audio-recording"]', $("#modal-root")).disabled = false;
+    $("button[type='submit']", $(".modal form", $("#modal-root"))).disabled = true;
+  } catch (error) {
+    cleanupLessonAudioRecorder();
+    notify(error.name === "NotAllowedError" ? "يجب السماح باستخدام الميكروفون لبدء التسجيل." : `تعذر بدء التسجيل: ${error.message || "تحقق من الميكروفون."}`);
+  }
+}
+
+function stopLessonAudioRecording() {
+  if (lessonAudioRecorder?.state === "recording") {
+    lessonAudioRecorder.stop();
+    const status = $("[data-audio-recording-status]", $("#modal-root"));
+    if (status) status.textContent = "جارٍ إنهاء التسجيل…";
+  }
+  lessonAudioRecorderStream?.getTracks().forEach((track) => track.stop());
+  lessonAudioRecorderStream = null;
+  const start = $('[data-action="start-audio-recording"]', $("#modal-root"));
+  const stop = $('[data-action="stop-audio-recording"]', $("#modal-root"));
+  if (start) start.disabled = false;
+  if (stop) stop.disabled = true;
+}
+
+function cleanupLessonAudioRecorder() {
+  discardLessonAudioRecording = true;
+  if (lessonAudioRecorder?.state === "recording") lessonAudioRecorder.stop();
+  lessonAudioRecorderStream?.getTracks().forEach((track) => track.stop());
+  lessonAudioRecorderStream = null;
+  lessonAudioRecorderChunks = [];
+  lessonAudioRecorderBlob = null;
+}
+
+function saveLessonAudioProgress(audio, force = false) {
+  if (!audio.matches("[data-lesson-audio]")) return;
+  const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
+  const position = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+  const previousPosition = lessonAudioLastPositions.get(audio);
+  if (!audio.paused && previousPosition !== undefined) {
+    const elapsed = position - previousPosition;
+    if (elapsed > 0 && elapsed <= 3.5 && duration > 0) {
+      const key = lessonAudioProgressKey(audio.dataset.lessonId, audio.dataset.pageId, audio.dataset.recordingId);
+      const previous = getLessonAudioProgress(audio.dataset.lessonId, audio.dataset.pageId, audio.dataset.recordingId);
+      previous.listenedSeconds = Math.min(duration, (Number(previous.listenedSeconds) || 0) + elapsed);
+      previous.duration = duration;
+      previous.percent = Math.round(previous.listenedSeconds / duration * 100);
+      previous.position = position;
+      state.lessonReader.audioProgress[key] = previous;
+    }
+  }
+  lessonAudioLastPositions.set(audio, position);
+  if (duration > 0) {
+    const key = lessonAudioProgressKey(audio.dataset.lessonId, audio.dataset.pageId, audio.dataset.recordingId);
+    const progress = getLessonAudioProgress(audio.dataset.lessonId, audio.dataset.pageId, audio.dataset.recordingId);
+    progress.position = position;
+    progress.duration = duration;
+    if (audio.ended) {
+      progress.listenedSeconds = duration;
+      progress.percent = 100;
+    }
+    state.lessonReader.audioProgress[key] = progress;
+    const percent = Math.max(0, Math.min(100, Number(progress.percent) || 0));
+    const display = audio.closest("[data-audio-card]");
+    const progressBar = $("[data-audio-progress]", display);
+    const progressLabel = $("[data-audio-listened]", display);
+    if (progressBar) progressBar.value = percent;
+    if (progressLabel) progressLabel.textContent = `${percent}% استماع`;
+  }
+  const now = Date.now();
+  if (force || now - Number(audio.dataset.lastProgressSave || 0) > 10000) {
+    audio.dataset.lastProgressSave = String(now);
+    save();
+  }
+}
+
+async function drawLessonAudioWaveform(button) {
+  const card = button.closest("[data-audio-card]");
+  const audio = $("audio[data-lesson-audio]", card);
+  const canvas = $("[data-audio-waveform]", card);
+  const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+  if (!audio || !canvas || !AudioContextConstructor) {
+    notify("تحليل الموجة الصوتية غير مدعوم في هذا المتصفح.");
+    return;
+  }
+  button.disabled = true;
+  try {
+    const response = await fetch(audio.currentSrc || audio.src);
+    if (!response.ok) throw new Error("تعذر تحميل الملف لتحليل الموجة.");
+    const maxSize = 10 * 1024 * 1024;
+    if (Number(response.headers.get("content-length")) > maxSize) throw new Error("تحليل الموجة متاح للملفات حتى 10 ميغابايت.");
+    const reader = response.body?.getReader();
+    let bytes;
+    if (reader) {
+      const chunks = [];
+      let total = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxSize) {
+          await reader.cancel();
+          throw new Error("تحليل الموجة متاح للملفات حتى 10 ميغابايت.");
+        }
+        chunks.push(value);
+      }
+      bytes = new Uint8Array(total);
+      let offset = 0;
+      chunks.forEach((chunk) => {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      });
+    } else {
+      bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.byteLength > maxSize) throw new Error("تحليل الموجة متاح للملفات حتى 10 ميغابايت.");
+    }
+    const context = new AudioContextConstructor();
+    try {
+      const buffer = await context.decodeAudioData(bytes.buffer);
+      canvas.hidden = false;
+      const width = Math.max(320, Math.floor(canvas.clientWidth * (window.devicePixelRatio || 1)));
+      const height = Math.max(60, Math.floor(canvas.clientHeight * (window.devicePixelRatio || 1)));
+      canvas.width = width;
+      canvas.height = height;
+      const drawing = canvas.getContext("2d");
+      drawing.clearRect(0, 0, width, height);
+      drawing.fillStyle = "#3976a8";
+      const channel = buffer.getChannelData(0);
+      const bars = Math.min(160, Math.floor(width / 3));
+      const samplesPerBar = Math.max(1, Math.floor(channel.length / bars));
+      for (let bar = 0; bar < bars; bar += 1) {
+        let peak = 0;
+        const start = bar * samplesPerBar;
+        for (let index = start; index < Math.min(channel.length, start + samplesPerBar); index += 1) peak = Math.max(peak, Math.abs(channel[index]));
+        const barHeight = Math.max(2, peak * height * 0.9);
+        drawing.fillRect(bar * width / bars, (height - barHeight) / 2, Math.max(1, width / bars - 1), barHeight);
+      }
+    } finally {
+      await context.close();
+    }
+  } catch (error) {
+    notify(error.message || "تعذر تحليل الموجة الصوتية. قد يمنع مصدر الرابط الخارجي ذلك.");
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function renderLessonPageContent(lesson, page, pageIndex, zoom = 100, printable = false) {
   if (page.pageType === "youtube") return renderLessonYoutubePage(page, zoom);
   const layout = normalizeLessonPageLayout(page.layout);
@@ -128,13 +504,14 @@ function renderLessonPageContent(lesson, page, pageIndex, zoom = 100, printable 
   const speechControl = page.textToSpeechEnabled && !printable
     ? `<div class="reader-page-speech-control"><button type="button" class="button small secondary" data-action="speak-lesson-page" data-page-id="${escapeHTML(page.id)}">نطق نص الصفحة</button></div>`
     : "";
-  const audio = page.audio && isLessonAudioDataUrl(page.audio)
-    ? `<audio class="lesson-page-audio" controls preload="none" src="${escapeHTML(page.audio)}">المتصفح لا يدعم تشغيل الصوت.</audio>`
+  const recordings = (page.recordings || []).filter((recording) => isLessonAudioSource(recording.src));
+  const audio = recordings.length
+    ? `<section class="lesson-page-audio-list" aria-label="التسجيلات الصوتية">${recordings.map((recording) => renderLessonAudioPlayer(lesson, page, recording)).join("")}</section>`
     : "";
   const title = page.title ? `<h1 class="reader-page-heading">${escapeHTML(page.title)}</h1>` : "";
   return `<article class="lesson-paper content-page" data-orientation="${layout.orientation}" style="zoom:${zoom / 100};--page-background:${layout.backgroundColor};--page-border:${layout.borderColor}">
     ${page.description ? `<p class="lesson-page-description">${escapeHTML(page.description)}</p>` : ""}
-    ${speechControl}${title}${content}${renderLessonPageMedia(page)}${audio}${renderLessonPageFlashcards(page)}${renderLessonPageMatching(page)}${renderLessonPageMultipleChoiceQuestions(lesson, page)}${renderLessonPageWritingQuestions(page)}
+    ${speechControl}${title}${content}${renderLessonPageMedia(page)}${audio}${renderLessonPageFlashcards(page, lesson)}${renderLessonPageMatching(page)}${renderLessonPageMultipleChoiceQuestions(lesson, page)}${renderLessonPageWritingQuestions(page)}
     ${page.layout?.footer ? `<footer class="lesson-page-custom-footer">${escapeHTML(page.layout.footer)}</footer>` : ""}
   </article>`;
 }
@@ -630,7 +1007,7 @@ function renderLessonEditor(lesson) {
         ${page.pageType === "image" ? `<div class="editor-page-type-tools"><strong>محتوى صورة</strong><p class="help-text">أضف صورة أو أكثر ثم أدرجها داخل مساحة الصفحة.</p></div>` : ""}
         ${page.pageType === "html" ? `<label class="field"><span>محتوى HTML</span><small>اكتب المحتوى في مساحة التحرير أدناه. يدعم المحرر تنسيق النص والجداول والصور.</small></label>` : ""}
         ${["multiple-choice", "true-false", "written", "matching", "flashcards"].includes(page.pageType) ? `<div class="editor-page-type-tools"><strong>${LESSON_PAGE_TYPES.find(([type]) => type === page.pageType)?.[1]}</strong><span>تُحفظ عناصر الصفحة وتُعرض كتفاعل للطالب.</span></div>` : ""}
-        ${page.pageType === "audio" ? `<div class="editor-page-type-tools"><strong>محتوى صوتي</strong><label class="button small secondary">اختيار ملف صوتي<input type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/ogg,audio/webm,audio/aac,audio/mp4,audio/m4a,audio/x-m4a,audio/flac" data-editor-audio hidden></label>${page.audio ? `<button class="button small danger" data-action="remove-editor-audio">إزالة الصوت</button><audio controls preload="none" src="${escapeHTML(page.audio)}"></audio>` : `<span class="help-text">ارفع ملفًا صوتيًا بصيغة MP3، WAV، OGG أو AAC (حتى 1.5 ميغابايت).</span>`}</div>` : ""}
+        ${page.pageType === "audio" ? renderLessonAudioEditor(page) : ""}
         <section class="editor-format-section" aria-label="تنسيق المحتوى">
           <div class="editor-format-heading"><h3>تنسيق المحتوى</h3><span>حدد نصًا أو صورة أو خلية لتطبيق الأدوات</span></div>
           <div class="editor-toolbar">

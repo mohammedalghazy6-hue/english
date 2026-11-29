@@ -1643,20 +1643,58 @@ document.addEventListener("click", (event) => {
     case "delete-page-flashcard":
       deleteLessonPageFlashcard(target.dataset.pageId, target.dataset.cardId);
       break;
+    case "copy-page-flashcard":
+      duplicateLessonPageFlashcard(target.dataset.pageId, target.dataset.cardId);
+      break;
+    case "move-page-flashcard":
+      moveLessonPageFlashcard(target.dataset.pageId, target.dataset.cardId, Number(target.dataset.direction));
+      break;
     case "flip-page-flashcard": {
       const card = target.closest(".page-flashcard");
       if (!card) break;
-      const flipped = card.classList.toggle("is-flipped");
-      target.textContent = flipped ? "عرض النص" : "عرض الترجمة";
+      const section = target.closest("[data-flashcard-lesson]");
+      const lesson = state.lessons.find((item) => item.id === section?.dataset.flashcardLesson);
+      const page = lesson && getLessonPages(lesson).find((item) => item.id === section.dataset.flashcardPage);
+      if (!lesson || !page) break;
+      const session = getLessonFlashcardSession(lesson, page);
+      session.flipped = !session.flipped;
+      const flipped = session.flipped;
+      card.classList.toggle("is-flipped", flipped);
+      target.textContent = flipped ? "عرض الوجه الأمامي" : "قلب البطاقة";
       target.setAttribute("aria-pressed", String(flipped));
       $(".page-flashcard-front", card)?.setAttribute("aria-hidden", String(flipped));
       $(".page-flashcard-back", card)?.setAttribute("aria-hidden", String(!flipped));
       break;
     }
+    case "set-page-flashcard-mode":
+      setLessonFlashcardMode(target);
+      break;
+    case "step-page-flashcard":
+      stepLessonFlashcard(target);
+      break;
+    case "rate-page-flashcard":
+      rateLessonFlashcard(target);
+      break;
+    case "restart-page-flashcards": {
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const page = lesson && getLessonPages(lesson).find((item) => item.id === target.dataset.pageId);
+      if (!lesson || !page) break;
+      const session = getLessonFlashcardSession(lesson, page);
+      session.completed = false;
+      session.index = 0;
+      session.flipped = false;
+      session.order = session.mode === "shuffle"
+        ? shuffleLessonFlashcards(page.flashcards).map((card) => card.id)
+        : [];
+      render();
+      break;
+    }
+    case "zoom-page-flashcard-image":
+      zoomLessonFlashcardImage(target);
+      break;
     case "play-page-flashcard-audio": {
       const audio = target.closest(".page-flashcard")?.querySelector("audio");
       if (!audio) {
-        speakPageFlashcardText(target.dataset.flashcardText);
         break;
       }
       audio.currentTime = 0;
@@ -1666,6 +1704,9 @@ document.addEventListener("click", (event) => {
       });
       break;
     }
+    case "speak-page-flashcard":
+      speakPageFlashcardText(target.dataset.flashcardText);
+      break;
     case "speak-lesson-page": {
       const lesson = state.lessons.find((item) => item.id === activeLessonId);
       const page = lesson && getLessonPages(lesson).find((item) => item.id === target.dataset.pageId);
@@ -1698,13 +1739,45 @@ document.addEventListener("click", (event) => {
     case "add-page-true-false":
       openLessonPageTrueFalseForm(target.dataset.pageId);
       break;
-    case "remove-editor-audio": {
-      const page = editorPage();
-      if (!page) break;
-      page.audio = "";
-      if (save()) { render(); notify("تمت إزالة الملف الصوتي."); }
+    case "add-audio-recording":
+      openAudioRecordingForm(target.dataset.pageId);
+      break;
+    case "edit-audio-recording":
+      openAudioRecordingForm(target.dataset.pageId, target.dataset.recordingId);
+      break;
+    case "delete-audio-recording": {
+      const lesson = state.lessons.find((item) => item.id === activeLessonId);
+      const page = lesson && getLessonPages(lesson).find((item) => item.id === target.dataset.pageId);
+      const index = page?.recordings.findIndex((item) => item.id === target.dataset.recordingId) ?? -1;
+      if (!page || index < 0 || !window.confirm("هل تريد حذف هذا التسجيل من الصفحة؟")) break;
+      const [recording] = page.recordings.splice(index, 1);
+      if (save()) { render(); notify("تم حذف التسجيل."); }
+      else page.recordings.splice(index, 0, recording);
       break;
     }
+    case "start-audio-recording":
+      startLessonAudioRecording();
+      break;
+    case "stop-audio-recording":
+      stopLessonAudioRecording();
+      break;
+    case "replay-audio-segment": {
+      const card = target.closest("[data-audio-card]");
+      const audio = $("audio[data-lesson-audio]", card);
+      const start = Number($("[data-audio-segment-start]", card)?.value);
+      const end = Number($("[data-audio-segment-end]", card)?.value);
+      if (!audio || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || (Number.isFinite(audio.duration) && end > audio.duration)) {
+        notify("حدد بداية ونهاية صحيحتين للمقطع ضمن مدة التسجيل.");
+        break;
+      }
+      lessonAudioSegmentEnds.set(audio, end);
+      audio.currentTime = start;
+      audio.play().catch((error) => notify(`تعذر تشغيل المقطع: ${error.message || "تحقق من مصدر الصوت."}`));
+      break;
+    }
+    case "analyze-audio-waveform":
+      drawLessonAudioWaveform(target);
+      break;
     case "edit-page-multiple-choice":
       openLessonPageMultipleChoiceForm(target.dataset.pageId, target.dataset.questionId);
       break;

@@ -1293,7 +1293,7 @@ export default {
         const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
         if (![
           "image/jpeg", "image/png", "image/gif", "image/webp",
-          "audio/mpeg", "audio/wav", "audio/ogg", "application/pdf",
+          "audio/mpeg", "audio/wav", "audio/x-wav", "audio/ogg", "audio/webm", "audio/aac", "audio/mp4", "application/pdf",
           "video/mp4", "video/webm", "text/plain", "application/msword",
           "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         ].includes(contentType)) return json({ error: "Unsupported media type" }, 415, cors);
@@ -1345,7 +1345,7 @@ export default {
         const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
         if (![
           "image/jpeg", "image/png", "image/gif", "image/webp",
-          "audio/mpeg", "audio/wav", "audio/ogg", "application/pdf",
+          "audio/mpeg", "audio/wav", "audio/x-wav", "audio/ogg", "audio/webm", "audio/aac", "audio/mp4", "application/pdf",
           "video/mp4", "video/webm",
           "text/plain", "application/msword",
           "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
