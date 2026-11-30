@@ -462,6 +462,79 @@ export default {
         return json({ ok: true, service: "itqan-api" }, 200, cors);
       }
 
+      if (url.pathname === "/api/ai/generate" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        if (!env.GEMINI_API_KEY) return json({ error: "AI provider is not configured" }, 503, cors);
+        const body = await readJson(request);
+        const action = String(body.action || "").trim();
+        const input = String(body.input || "").trim();
+        const allowedActions = new Set([
+          "lesson_title", "lesson_description", "objectives", "summary", "simplify",
+          "rewrite", "questions", "activities", "examples", "illustrations",
+          "outline", "student_summary", "flashcards", "review_questions",
+          "proofreading",
+        ]);
+        if (!allowedActions.has(action)) return json({ error: "Unsupported AI action" }, 400, cors);
+        if (!input || input.length > 30000) return json({ error: "AI input must contain 1 to 30000 characters" }, 400, cors);
+        const instructions = {
+          lesson_title: "اقترح عنوانًا تعليميًا عربيًا موجزًا وواضحًا.",
+          lesson_description: "اكتب وصفًا تعليميًا عربيًا مناسبًا للدرس.",
+          objectives: "أنشئ أهدافًا تعليمية قابلة للقياس بصيغة نقاط مرتبة.",
+          summary: "لخص المحتوى التعليمي العربي بوضوح مع نقاط رئيسية.",
+          simplify: "بسّط المحتوى للطلاب مع الحفاظ على المعنى العلمي ودون اختراع معلومات.",
+          rewrite: "أعد صياغة المحتوى بأسلوب تربوي واضح ومناسب للعربية والإنجليزية.",
+          questions: "أنشئ أسئلة متنوعة ومفيدة من المحتوى مع الإجابات الصحيحة.",
+          activities: "اقترح أنشطة تعليمية عملية تلائم الدرس.",
+          examples: "اقترح أمثلة وتطبيقات تعليمية واقعية.",
+          illustrations: "اقترح أوصافًا دقيقة لرسوم أو صور توضيحية مناسبة للمحتوى.",
+          outline: "أنشئ مخططًا علميًا منظمًا للدرس.",
+          student_summary: "أنشئ ملخصًا موجزًا ومناسبًا للطلاب.",
+          flashcards: "أنشئ بطاقات تعليمية بصيغة: وجه البطاقة | خلف البطاقة، كل بطاقة في سطر.",
+          review_questions: "أنشئ أسئلة مراجعة عربية متدرجة.",
+          proofreading: "صحح النحو والإملاء والأسلوب مع الحفاظ على المعنى.",
+        };
+        const model = String(body.model || "gemini-2.5-flash").trim().slice(0, 80);
+        const response = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": env.GEMINI_API_KEY,
+            },
+            body: JSON.stringify({
+              system_instruction: {
+                parts: [{
+                  text: "أنت مساعد تعليمي متخصص لمنصة عربية. استخدم معلومات الإدخال فقط، لا تخترع حقائق، وتجنب المواد الحساسة، واعطِ ناتجًا منظّمًا وقابلًا للاستخدام مباشرة.",
+                }],
+              },
+              contents: [{
+                role: "user",
+                parts: [{ text: `${instructions[action]}\n\nالمحتوى:\n${input}` }],
+              }],
+              generationConfig: {
+                temperature: 0.3,
+                maxOutputTokens: 6000,
+              },
+            }),
+          },
+        );
+        const result = await response.json().catch(() => null);
+        if (!response.ok) {
+          const providerMessage = result?.error?.message;
+          console.error("Gemini AI request failed", response.status, providerMessage ? providerMessage.slice(0, 300) : "");
+          return json({ error: "تعذر الاتصال بخدمة الذكاء الاصطناعي حاليًا." }, 502, cors);
+        }
+        const text = (result?.candidates?.[0]?.content?.parts || [])
+          .map((part) => typeof part.text === "string" ? part.text : "")
+          .join("")
+          .trim()
+          .slice(0, 30000);
+        if (!text) return json({ error: "لم تنتج خدمة الذكاء الاصطناعي نصًا." }, 502, cors);
+        return json({ ok: true, action, text }, 200, cors);
+      }
+
       if (url.pathname === "/api/auth/bootstrap-teacher" && request.method === "POST") {
         const body = await readJson(request);
         const email = String(body.email || "").trim().toLowerCase();
