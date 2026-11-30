@@ -196,6 +196,7 @@ document.addEventListener("change", (event) => {
     }
     else if (format === "fontSize") applyEditorInlineStyle("font-size", `${Math.max(12, Math.min(36, Number(event.target.value)))}px`);
     else if (format === "color" && /^#[\da-f]{6}$/i.test(event.target.value)) applyEditorInlineStyle("color", event.target.value);
+    else if (format === "backgroundColor" && /^#[\da-f]{6}$/i.test(event.target.value)) applyEditorInlineStyle("background-color", event.target.value);
     return;
   }
   if (event.target.matches("[data-editor-block]")) {
@@ -849,6 +850,9 @@ document.addEventListener("submit", async (event) => {
           showGrades: data.get("showGrades") === "on",
           showAnswers: data.get("showAnswers") === "on",
           classIds: data.getAll("classIds").map(String),
+          studentIds: data.getAll("studentIds").map(String),
+          requireApproval: data.get("requireApproval") === "on",
+          allowResubmission: data.get("allowResubmission") === "on",
         });
         event.target.reset();
         render();

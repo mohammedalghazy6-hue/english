@@ -53,6 +53,12 @@
 .page-mcq-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .page-mcq-action { color: #fff; background: #dc7b25; border-color: #dc7b25; }
 .page-mcq-action:hover { background: #c66a19; border-color: #c66a19; }
+.editor-multiple-choice-heading-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.page-mcq-media { display: grid; gap: 8px; }
+.page-mcq-media img { width: min(100%, 520px); max-height: 260px; object-fit: contain; border-radius: 8px; }
+.page-mcq-media audio { width: min(100%, 520px); }
+.page-mcq-media iframe { width: min(100%, 520px); aspect-ratio: 16 / 9; border: 0; border-radius: 8px; }
+.page-mcq-attempt-limit { color: var(--muted); font-size: 11px; font-weight: 700; }
 
 @media (max-width: 700px) {
   .editor-multiple-choice-heading, .editor-multiple-choice-item { align-items: stretch; flex-direction: column; }

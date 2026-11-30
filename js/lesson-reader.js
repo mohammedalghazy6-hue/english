@@ -567,6 +567,9 @@ function getReaderPreferences() {
   if (!Object.prototype.hasOwnProperty.call(READER_BACKGROUNDS, preferences.background)) preferences.background = "default";
   if (typeof preferences.showHeader !== "boolean") preferences.showHeader = true;
   if (typeof preferences.showControls !== "boolean") preferences.showControls = true;
+  if (typeof preferences.comfortMode !== "boolean") preferences.comfortMode = false;
+  if (!Number.isFinite(preferences.textScale)) preferences.textScale = 100;
+  preferences.textScale = Math.max(80, Math.min(160, Number(preferences.textScale) || 100));
   return preferences;
 }
 
@@ -714,7 +717,7 @@ function renderLessonPage(lesson) {
   const spreadClass = displayedIndices.length > 1 ? "reader-page-spread" : "";
   const summaryUrl = safeDownloadUrl(lesson.summaryUrl);
 
-  return `<section class="lesson-screen reader-screen ${spreadClass}" data-print-mode="" data-reading-background="${isTeacher ? preferences.background : "default"}">
+  return `<section class="lesson-screen reader-screen ${spreadClass}${preferences.comfortMode ? " reader-comfort-mode" : ""}" data-print-mode="" data-reading-background="${isTeacher ? preferences.background : "default"}" style="--reader-text-scale:${preferences.textScale / 100}">
     ${isTeacher ? (preferences.showHeader ? `<header class="reader-header">
       <div class="reader-header-start"><button class="button secondary" data-action="back-to-lessons">← العودة</button><button class="button secondary" data-action="reader-home">الرئيسية</button></div>
       <div class="reader-title"><strong>${escapeHTML(lesson.name)}</strong><span>${escapeHTML(currentTitle)} · ${readerPageIndex + 1}${lastDisplayedIndex > readerPageIndex ? `–${lastDisplayedIndex + 1}` : ""} من ${totalPages}</span></div>
@@ -768,6 +771,16 @@ function renderLessonPage(lesson) {
             <button class="button small secondary" data-action="reader-zoom" data-step="-10" aria-label="تصغير الصفحة">−</button>
             <span class="reader-zoom-value">${readerZoom}%</span>
             <button class="button small secondary" data-action="reader-zoom" data-step="10" aria-label="تكبير الصفحة">＋</button>
+            <button class="button small secondary" data-action="reader-text-scale" data-step="-10" aria-label="تصغير خط النص">خط −</button>
+            <span class="reader-zoom-value">${preferences.textScale}%</span>
+            <button class="button small secondary" data-action="reader-text-scale" data-step="10" aria-label="تكبير خط النص">خط ＋</button>
+            <button class="button small secondary" data-action="toggle-reader-comfort" aria-pressed="${preferences.comfortMode}">${preferences.comfortMode ? "وضع عادي" : "قراءة مريحة"}</button>
+            <button class="button small secondary" data-action="search-lesson-content">البحث في الدرس</button>
+            <button class="button small secondary" data-action="copy-reader-selection">نسخ النص</button>
+            <button class="button small secondary" data-action="save-reader-word">حفظ الكلمة</button>
+            <button class="button small secondary" data-action="translate-reader-selection">ترجمة التحديد</button>
+            <button class="button small secondary" data-action="speak-reader-selection">قراءة النص</button>
+            <button class="button small secondary" data-action="print-reader-page">طباعة الصفحة</button>
           </div>
         </div>`}
         <div class="lesson-workspace"><div class="${displayedIndices.length > 1 ? "lesson-page-spread" : "lesson-page-single"}">${currentPages}</div></div>
@@ -902,6 +915,92 @@ function copyReaderSelection() {
   notify(copied ? "تم نسخ النص المحدد." : "تعذر النسخ تلقائيًا. استخدم Ctrl+C لنسخ النص المحدد.");
 }
 
+function searchLessonReaderContent() {
+  const query = window.prompt("اكتب كلمة للبحث داخل الدرس:");
+  if (!query?.trim()) return;
+  const normalized = query.trim().toLocaleLowerCase();
+  const roots = $$(".reader-rich-body");
+  let firstMatch = null;
+  roots.forEach((root) => {
+    root.querySelectorAll("mark[data-reader-search]").forEach((mark) => mark.replaceWith(...mark.childNodes));
+  });
+  roots.forEach((root) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const matches = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (node.textContent.toLocaleLowerCase().includes(normalized)) matches.push(node);
+    }
+    matches.forEach((node) => {
+      const text = node.textContent;
+      const index = text.toLocaleLowerCase().indexOf(normalized);
+      if (index < 0) return;
+      const range = document.createRange();
+      range.setStart(node, index);
+      range.setEnd(node, index + normalized.length);
+      const mark = document.createElement("mark");
+      mark.dataset.readerSearch = "true";
+      range.surroundContents(mark);
+      if (!firstMatch) firstMatch = mark;
+    });
+  });
+  if (!firstMatch) {
+    notify("لا توجد نتائج مطابقة.");
+    return;
+  }
+  firstMatch.scrollIntoView({ behavior: "smooth", block: "center" });
+  notify("تم الانتقال إلى أول نتيجة.");
+}
+
+function saveReaderSelectionWord() {
+  const selected = getReaderSelection();
+  if (!selected) {
+    notify("حدد كلمة أو عبارة لحفظها.");
+    return;
+  }
+  const word = selected.text.trim().slice(0, 300);
+  if (!word) return;
+  if (!state.lessonReader.savedWords || typeof state.lessonReader.savedWords !== "object") state.lessonReader.savedWords = {};
+  const lesson = getActiveLesson();
+  const key = `${lesson?.id || "lesson"}:${word.toLocaleLowerCase()}`;
+  const previous = state.lessonReader.savedWords[key];
+  state.lessonReader.savedWords[key] = { word, lessonId: lesson?.id || "", savedAt: new Date().toISOString() };
+  if (!save()) {
+    if (previous) state.lessonReader.savedWords[key] = previous;
+    else delete state.lessonReader.savedWords[key];
+    notify("تعذر حفظ الكلمة.");
+    return;
+  }
+  notify("تم حفظ الكلمة في قائمة المفردات.");
+}
+
+function translateReaderSelection() {
+  const selected = getReaderSelection();
+  if (!selected) {
+    notify("حدد كلمة أو نصًا لترجمته.");
+    return;
+  }
+  const target = document.documentElement.dir === "rtl" ? "ar" : "ar";
+  const url = `https://translate.google.com/?sl=auto&tl=${target}&text=${encodeURIComponent(selected.text)}&op=translate`;
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+function speakReaderSelection() {
+  const selected = getReaderSelection();
+  if (!selected) {
+    notify("حدد النص المراد نطقه.");
+    return;
+  }
+  if (!("speechSynthesis" in window)) {
+    notify("القراءة الصوتية غير مدعومة في هذا المتصفح.");
+    return;
+  }
+  window.speechSynthesis.cancel();
+  const utterance = new window.SpeechSynthesisUtterance(selected.text);
+  utterance.lang = /[\u0600-\u06FF]/.test(selected.text) ? "ar-SA" : "en-US";
+  window.speechSynthesis.speak(utterance);
+}
+
 function renderEditorMedia(page, pageIndex) {
   if (!page.media.length) return `<p class="editor-media-empty">لم تتم إضافة وسائط لهذه الصفحة.</p>`;
   return `<div class="editor-media-list">${page.media.map((item, mediaIndex) => `
@@ -1017,9 +1116,12 @@ function renderLessonEditor(lesson) {
             <button type="button" class="button small secondary" data-action="editor-command" data-command="italic" aria-label="مائل"><em>م</em></button>
             <button type="button" class="button small secondary" data-action="editor-command" data-command="underline" aria-label="تحته خط"><u>خ</u></button>
             <button type="button" class="button small secondary" data-action="editor-command" data-command="strikeThrough" aria-label="يتوسطه خط"><s>ش</s></button>
+            <button type="button" class="button small secondary" data-action="editor-direction" data-direction="rtl" aria-label="اتجاه من اليمين إلى اليسار">RTL</button>
+            <button type="button" class="button small secondary" data-action="editor-direction" data-direction="ltr" aria-label="اتجاه من اليسار إلى اليمين">LTR</button>
             <select data-editor-format="fontFamily" aria-label="نوع الخط">${lessonFontOptionsMarkup(layout.fontFamily)}</select>
             <select data-editor-format="fontSize" aria-label="حجم الخط">${[12, 14, 16, 18, 20, 24, 28, 32, 36].map((size) => `<option value="${size}" ${layout.fontSize === size ? "selected" : ""}>${size}px</option>`).join("")}</select>
             <label class="editor-color-control" title="لون النص"><span>اللون</span><input type="color" value="#26384a" data-editor-format="color" aria-label="لون النص"></label>
+            <label class="editor-color-control" title="لون خلفية النص"><span>الخلفية</span><input type="color" value="#fff2a8" data-editor-format="backgroundColor" aria-label="لون خلفية النص"></label>
             <select data-editor-block aria-label="نمط الفقرة"><option value="p">فقرة</option><option value="h1">عنوان 1</option><option value="h2">عنوان 2</option><option value="h3">عنوان 3</option></select>
             <div class="editor-alignment-tools" role="group" aria-label="محاذاة النص">
               <button type="button" class="button small secondary" data-action="editor-command" data-command="justifyRight" aria-label="محاذاة لليمين">يمين</button>
@@ -1031,6 +1133,14 @@ function renderLessonEditor(lesson) {
             <button type="button" class="button small secondary" data-action="editor-command" data-command="insertUnorderedList" aria-label="قائمة نقطية">• قائمة</button>
             <button type="button" class="button small secondary" data-action="editor-command" data-command="insertOrderedList" aria-label="قائمة رقمية">١. قائمة</button>
             <button type="button" class="button small secondary" data-action="editor-insert-table">＋ جدول</button>
+            <button type="button" class="button small secondary" data-action="editor-insert-link">روابط تشعبية</button>
+            <button type="button" class="button small secondary" data-action="editor-insert-blockquote">اقتباس</button>
+            <button type="button" class="button small secondary" data-action="editor-insert-callout" data-callout="info">معلومات</button>
+            <button type="button" class="button small secondary" data-action="editor-insert-callout" data-callout="warning">تنبيه</button>
+            <button type="button" class="button small secondary" data-action="editor-insert-callout" data-callout="definition">تعريف</button>
+            <button type="button" class="button small secondary" data-action="editor-insert-callout" data-callout="example">مثال</button>
+            <button type="button" class="button small secondary" data-action="editor-insert-equation">معادلة</button>
+            <button type="button" class="button small secondary" data-action="editor-insert-code">مقطع برمجي</button>
             <button type="button" class="button small secondary" data-action="editor-table" data-table-action="add-row">＋ صف</button>
             <button type="button" class="button small secondary" data-action="editor-table" data-table-action="delete-row">− صف</button>
             <button type="button" class="button small secondary" data-action="editor-table" data-table-action="add-column">＋ عمود</button>

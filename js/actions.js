@@ -366,6 +366,12 @@ function render() {
           const element = $(selector);
           if (element) element.innerHTML = classOptions;
         });
+        const activityStudentSelect = $("#cloud-activity-students");
+        if (activityStudentSelect) {
+          activityStudentSelect.innerHTML = students.map((student) =>
+            `<option value="${escapeHTML(student.id)}">${escapeHTML(student.name)}${student.active ? "" : " (معطّل)"}</option>`
+          ).join("") || `<option disabled>لا يوجد طلاب سحابيون</option>`;
+        }
         const lessonMedia = $("#cloud-lesson-media");
         if (lessonMedia) {
           lessonMedia.innerHTML = (mediaResult.media || []).map((media) =>
@@ -406,7 +412,7 @@ function render() {
         const activityList = $("#cloud-activity-list");
         if (activityList) {
           activityList.innerHTML = activities.map((activity) =>
-            `<div class="student-row"><div><strong>${escapeHTML(activity.name)}</strong><span>${activity.kind === "exam" ? "اختبار" : "واجب"} · ${escapeHTML(activity.status)} · ${activity.starts_at ? `يبدأ ${escapeHTML(new Date(activity.starts_at).toLocaleString("ar-SA"))}` : "متاح دون موعد بدء"}${activity.due_at ? ` · الإغلاق ${escapeHTML(new Date(activity.due_at).toLocaleString("ar-SA"))}` : ""}</span></div><div class="card-actions"><button class="button small secondary" data-action="edit-cloud-activity" data-id="${escapeHTML(activity.id)}">المواعيد والنشر</button><button class="button small secondary" data-action="add-cloud-question" data-id="${escapeHTML(activity.id)}">＋ سؤال</button><button class="button small" data-action="view-cloud-submissions" data-id="${escapeHTML(activity.id)}">التسليمات</button></div></div>`).join("")
+            `<div class="student-row"><div><strong>${escapeHTML(activity.name)}</strong><span>${activity.kind === "exam" ? "اختبار" : "واجب"} · ${escapeHTML(activity.status)} · ${activity.starts_at ? `يبدأ ${escapeHTML(new Date(activity.starts_at).toLocaleString("ar-SA"))}` : "متاح دون موعد بدء"}${activity.due_at ? ` · الإغلاق ${escapeHTML(new Date(activity.due_at).toLocaleString("ar-SA"))}` : ""}</span></div><div class="card-actions"><button class="button small secondary" data-action="edit-cloud-activity" data-id="${escapeHTML(activity.id)}">المواعيد والنشر</button><button class="button small secondary" data-action="add-cloud-question" data-id="${escapeHTML(activity.id)}">＋ سؤال</button><button class="button small" data-action="view-cloud-submissions" data-id="${escapeHTML(activity.id)}">التسليمات</button><button class="button small danger" data-action="delete-cloud-activity" data-id="${escapeHTML(activity.id)}">حذف</button></div></div>`).join("")
             || `<span class="help-text">لا توجد أنشطة سحابية بعد.</span>`;
         }
         const mediaList = $("#cloud-media-list");
@@ -637,7 +643,7 @@ async function editCloudActivity(id) {
     if (!activity) throw new Error("النشاط غير موجود.");
     const lessonOptions = (lessons || []).map((lesson) =>
       `<option value="${escapeHTML(lesson.id)}" ${lesson.id === activity.lesson_id ? "selected" : ""}>${escapeHTML(lesson.name)}</option>`).join("");
-    openModal("إعدادات النشاط", `<form><div class="field"><label>الدرس المرتبط</label><select name="lessonId"><option value="">دون درس</option>${lessonOptions}</select></div><div class="field"><label>حالة النشاط</label><select name="status"><option value="draft" ${activity.status === "draft" ? "selected" : ""}>مسودة</option><option value="published" ${activity.status === "published" ? "selected" : ""}>منشور / إعادة فتح</option><option value="scheduled" ${activity.status === "scheduled" ? "selected" : ""}>مجدول</option><option value="archived" ${activity.status === "archived" ? "selected" : ""}>مؤرشف / مغلق</option></select></div><div class="field"><label>موعد البدء</label><input name="startsAt" type="datetime-local" value="${cloudDateInput(activity.starts_at)}"></div><div class="field"><label>موعد التسليم / الإغلاق</label><input name="dueAt" type="datetime-local" value="${cloudDateInput(activity.due_at)}"></div><div class="field"><label>عدد المحاولات</label><input name="maxAttempts" type="number" min="1" max="20" value="${Number(activity.max_attempts || 1)}"></div><div class="field"><label><input name="allowLate" type="checkbox" ${activity.allow_late ? "checked" : ""}> السماح بالتسليم المتأخر</label></div><div class="field"><label><input name="showGrades" type="checkbox" ${activity.show_grades ? "checked" : ""}> إظهار الدرجات للطلاب بعد التصحيح</label></div><div class="field"><label><input name="showAnswers" type="checkbox" ${activity.show_answers ? "checked" : ""}> إظهار الإجابات الصحيحة للطلاب بعد التصحيح</label></div><div class="form-actions"><button class="button" type="submit">حفظ / إعادة فتح</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (data) => {
+    openModal("إعدادات النشاط", `<form><div class="field"><label>الدرس المرتبط</label><select name="lessonId"><option value="">دون درس</option>${lessonOptions}</select></div><div class="field"><label>حالة النشاط</label><select name="status"><option value="draft" ${activity.status === "draft" ? "selected" : ""}>مسودة</option><option value="published" ${activity.status === "published" ? "selected" : ""}>منشور / إعادة فتح</option><option value="scheduled" ${activity.status === "scheduled" ? "selected" : ""}>مجدول</option><option value="archived" ${activity.status === "archived" ? "selected" : ""}>مؤرشف / مغلق</option></select></div><div class="field"><label>موعد البدء</label><input name="startsAt" type="datetime-local" value="${cloudDateInput(activity.starts_at)}"></div><div class="field"><label>موعد التسليم / الإغلاق</label><input name="dueAt" type="datetime-local" value="${cloudDateInput(activity.due_at)}"></div><div class="field"><label>عدد المحاولات</label><input name="maxAttempts" type="number" min="1" max="20" value="${Number(activity.max_attempts || 1)}"></div><div class="field"><label><input name="allowLate" type="checkbox" ${activity.allow_late ? "checked" : ""}> السماح بالتسليم المتأخر</label></div><div class="field"><label><input name="showGrades" type="checkbox" ${activity.show_grades ? "checked" : ""}> إظهار الدرجات للطلاب بعد التصحيح</label></div><div class="field"><label><input name="showAnswers" type="checkbox" ${activity.show_answers ? "checked" : ""}> إظهار الإجابات الصحيحة للطلاب بعد التصحيح</label></div><div class="field"><label><input name="requireApproval" type="checkbox" ${activity.require_approval !== 0 ? "checked" : ""}> اعتماد النتيجة من المعلم قبل ظهورها للطالب</label></div><div class="field"><label><input name="allowResubmission" type="checkbox" ${activity.allow_resubmission !== 0 ? "checked" : ""}> السماح بإعادة التسليم حسب عدد المحاولات</label></div><div class="form-actions"><button class="button" type="submit">حفظ / إعادة فتح</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (data) => {
       const toIso = (value) => value ? new Date(value).toISOString() : "";
       try {
         await cloudflareUpdateActivity(id, {
@@ -649,6 +655,8 @@ async function editCloudActivity(id) {
           allowLate: data.get("allowLate") === "on",
           showGrades: data.get("showGrades") === "on",
           showAnswers: data.get("showAnswers") === "on",
+          requireApproval: data.get("requireApproval") === "on",
+          allowResubmission: data.get("allowResubmission") === "on",
         });
         closeModal(); render(); notify("تم تحديث النشاط.");
       } catch (error) {
@@ -661,7 +669,7 @@ async function editCloudActivity(id) {
 }
 
 function addCloudQuestion(activityId) {
-  openModal("إضافة سؤال للنشاط", `<form><div class="field"><label>نص السؤال</label><textarea name="prompt" maxlength="5000" required></textarea></div><div class="form-grid"><div class="field"><label>النوع</label><select name="type"><option value="multiple_choice">اختيار من متعدد</option><option value="true_false">صح أو خطأ</option><option value="short_answer">إجابة قصيرة</option><option value="long_answer">إجابة نصية طويلة</option><option value="fill_blank">إكمال الفراغ</option><option value="matching">مطابقة الكلمات</option><option value="ordering">ترتيب الكلمات</option><option value="translation">ترجمة</option><option value="image">سؤال يعتمد على صورة</option><option value="written">إجابة مقال يدوية</option><option value="file">رفع ملف</option><option value="audio">سؤال يعتمد على صوت</option></select></div><div class="field"><label>الدرجة</label><input name="points" type="number" min="1" max="1000" value="1" required></div></div><div class="field"><label>رابط صورة أو صوت السؤال (اختياري)</label><input name="mediaUrl" type="url" maxlength="2048" placeholder="https://example.com/media.jpg"></div><div class="field"><label>خيارات الإجابة (كل خيار في سطر، للاختيار والمتطابقة والترتيب عند الحاجة)</label><textarea name="options" placeholder="الخيار الأول&#10;الخيار الثاني&#10;الخيار الثالث"></textarea></div><div class="field"><label>رقم الخيار الصحيح (يبدأ من 1)</label><input name="correctIndex" type="number" min="1" value="1"></div><div class="field"><label>الإجابة النموذجية أو JSON المتوقع</label><textarea name="correctAnswer" maxlength="5000" placeholder="إجابة مقبولة&#10;أو [&#34;word1&#34;, &#34;word2&#34;]"></textarea></div><div class="field"><label>إجابات مقبولة بديلة (كل إجابة في سطر)</label><textarea name="alternatives" maxlength="5000"></textarea></div><div class="form-actions"><button class="button" type="submit">حفظ السؤال</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (data) => {
+  openModal("إضافة سؤال للنشاط", `<form><div class="field"><label>نص السؤال</label><textarea name="prompt" maxlength="5000" required></textarea></div><div class="form-grid"><div class="field"><label>النوع</label><select name="type"><option value="multiple_choice">اختيار من متعدد</option><option value="true_false">صح أو خطأ</option><option value="short_answer">إجابة قصيرة</option><option value="long_answer">إجابة نصية طويلة</option><option value="fill_blank">إكمال الفراغ</option><option value="matching">مطابقة الكلمات</option><option value="ordering">ترتيب الكلمات</option><option value="translation">ترجمة</option><option value="image">سؤال يعتمد على صورة</option><option value="written">إجابة مقال يدوية</option><option value="file">رفع ملف</option><option value="audio">سؤال يعتمد على صوت</option></select></div><div class="field"><label>الدرجة</label><input name="points" type="number" min="1" max="1000" value="1" required></div><div class="field"><label>مستوى الصعوبة</label><select name="difficulty"><option value="easy">سهل</option><option value="medium" selected>متوسط</option><option value="hard">صعب</option></select></div><div class="field"><label>الوقت المحدد للسؤال (ثوانٍ)</label><input name="timeLimitSeconds" type="number" min="0" max="7200" value="0"></div></div><div class="field"><label><input name="allowMultiple" type="checkbox"> السماح باختيار عدة إجابات صحيحة</label></div><div class="field"><label><input name="shuffleOptions" type="checkbox"> ترتيب الخيارات عشوائيًا</label></div><div class="field"><label>رابط صورة أو صوت أو فيديو السؤال (اختياري)</label><input name="mediaUrl" type="url" maxlength="2048" placeholder="https://example.com/media.jpg"></div><div class="field"><label>خيارات الإجابة (كل خيار في سطر، للاختيار والمتطابقة والترتيب عند الحاجة)</label><textarea name="options" placeholder="الخيار الأول&#10;الخيار الثاني&#10;الخيار الثالث"></textarea></div><div class="field"><label>رقم الخيار الصحيح (أو قائمة الأرقام مفصولة بفواصل)</label><input name="correctIndex" type="text" value="1"></div><div class="field"><label>الإجابة النموذجية أو JSON المتوقع</label><textarea name="correctAnswer" maxlength="5000" placeholder="إجابة مقبولة&#10;أو [&#34;word1&#34;, &#34;word2&#34;]"></textarea></div><div class="field"><label>إجابات مقبولة بديلة (كل إجابة في سطر)</label><textarea name="alternatives" maxlength="5000"></textarea></div><div class="field"><label>تفسير الإجابة أو الأخطاء الشائعة (اختياري)</label><textarea name="wrongExplanation" maxlength="5000"></textarea></div><div class="form-actions"><button class="button" type="submit">حفظ السؤال</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (data) => {
     const prompt = String(data.get("prompt") || "").trim();
     const type = String(data.get("type") || "written");
     const optionsText = String(data.get("options") || "").split(/\r?\n/).map((text) => text.trim()).filter(Boolean);
@@ -672,12 +680,14 @@ function addCloudQuestion(activityId) {
         notify("أدخل خيارين على الأقل للسؤال الموضوعي.");
         return;
       }
-      const correctIndex = Number(data.get("correctIndex")) - 1;
-      if (!Number.isInteger(correctIndex) || correctIndex < 0 || correctIndex >= optionsText.length) {
-        notify("حدد رقم خيار صحيح موجود.");
+      const allowMultiple = data.get("allowMultiple") === "on";
+      const correctIndexes = String(data.get("correctIndex") || "1").split(",").map((value) => Number(value.trim()) - 1).filter((index) => Number.isInteger(index));
+      if (!correctIndexes.length || correctIndexes.some((index) => index < 0 || index >= optionsText.length)
+        || (!allowMultiple && correctIndexes.length !== 1)) {
+        notify("حدد رقم/أرقام خيارات صحيحة موجودة.");
         return;
       }
-      options = optionsText.map((text, index) => ({ text, isCorrect: index === correctIndex, sortOrder: index }));
+      options = optionsText.map((text, index) => ({ text, isCorrect: correctIndexes.includes(index), sortOrder: index }));
     }
     try {
       await cloudflareCreateQuestion({
@@ -688,6 +698,11 @@ function addCloudQuestion(activityId) {
         correctAnswer: String(data.get("correctAnswer") || ""),
         alternatives: String(data.get("alternatives") || ""),
         mediaUrl: String(data.get("mediaUrl") || ""),
+        allowMultiple: data.get("allowMultiple") === "on",
+        shuffleOptions: data.get("shuffleOptions") === "on",
+        difficulty: String(data.get("difficulty") || "medium"),
+        wrongExplanation: String(data.get("wrongExplanation") || ""),
+        timeLimitSeconds: Number(data.get("timeLimitSeconds") || 0),
         code: `ITQ-${crypto.randomUUID()}`,
         options,
       });
@@ -720,7 +735,7 @@ async function reviewCloudSubmission(id) {
       return `<section class="panel"><h3>${escapeHTML(answer.prompt)} <small>(${answer.points} درجة)</small></h3><p>إجابة الطالب: ${escapeHTML(selected || answer.text_answer || answer.answer_json || "لم يقدّم إجابة")}</p>${fileLink}${answer.correct_answer ? `<p>الإجابة النموذجية: ${escapeHTML(answer.correct_answer)}</p>` : ""}${answer.options?.length ? `<p>الخيارات: ${answer.options.map((option) => `${escapeHTML(option.text)}${option.is_correct ? " ✓" : ""}`).join(" · ")}</p>` : ""}</section>`;
     }).join("") || `<p class="help-text">لا توجد إجابات محفوظة.</p>`;
     const maxScore = Number(submission.max_score || answers.reduce((sum, item) => sum + Number(item.points || 0), 0) || 100);
-    openModal(`مراجعة إجابة ${submission.student_name || "الطالب"}`, `<div class="activity-list">${answerMarkup}</div><form><div class="form-grid"><div class="field"><label>الدرجة</label><input name="score" type="number" min="0" max="${maxScore}" step="0.5" value="${submission.score ?? 0}" required></div><div class="field"><label>من</label><input name="maxScore" type="number" min="1" value="${maxScore}" required></div><div class="field full"><label>ملاحظة للطالب (اختياري)</label><textarea name="feedback" maxlength="10000"></textarea></div></div><div class="form-actions"><button class="button" type="submit">حفظ التصحيح والملاحظة</button><button class="button ghost" type="button" data-action="close-modal">إغلاق</button></div></form>`, async (data) => {
+    openModal(`مراجعة إجابة ${submission.student_name || "الطالب"}`, `<div class="activity-list">${answerMarkup}</div><form><div class="form-grid"><div class="field"><label>الدرجة</label><input name="score" type="number" min="0" max="${maxScore}" step="0.5" value="${submission.score ?? 0}" required></div><div class="field"><label>من</label><input name="maxScore" type="number" min="1" value="${maxScore}" required></div><div class="field full"><label>ملاحظة للطالب (اختياري)</label><textarea name="feedback" maxlength="10000"></textarea></div></div><div class="form-actions"><button class="button" type="submit">حفظ التصحيح والملاحظة</button><button class="button secondary" type="button" data-action="approve-cloud-submission" data-id="${escapeHTML(id)}">اعتماد النتيجة نهائيًا</button><button class="button ghost" type="button" data-action="close-modal">إغلاق</button></div></form>`, async (data) => {
       const score = Number(data.get("score"));
       const limit = Number(data.get("maxScore"));
       try {
@@ -1088,6 +1103,15 @@ async function solveCloudActivity(id) {
       const label = escapeHTML(question.prompt);
       const saved = savedAnswers.get(question.id);
       if (["multiple_choice", "true_false"].includes(question.type)) {
+        if (question.allow_multiple) {
+          let savedOptionIds = [];
+          if (saved?.answer_json) {
+            try { savedOptionIds = JSON.parse(saved.answer_json); } catch { savedOptionIds = []; }
+          }
+          return `<div class="field full"><label>${label}</label>${(question.options || []).map((option) =>
+            `<label><input type="checkbox" name="answer-${escapeHTML(question.id)}" value="${escapeHTML(option.id)}" ${savedOptionIds.includes(option.id) ? "checked" : ""}> ${escapeHTML(option.text)}</label>`
+          ).join("")}</div>`;
+        }
         return `<div class="field full"><label>${label}</label><select name="answer-${escapeHTML(question.id)}" required><option value="">اختر الإجابة</option>${(question.options || []).map((option) => `<option value="${escapeHTML(option.id)}" ${option.id === saved?.selected_option_id ? "selected" : ""}>${escapeHTML(option.text)}</option>`).join("")}</select></div>`;
       }
         if (question.type === "image") {
@@ -1126,7 +1150,12 @@ async function solveCloudActivity(id) {
         const answers = [];
         for (const question of questions) {
           if (["multiple_choice", "true_false"].includes(question.type)) {
-            answers.push({ questionId: question.id, optionId: String(data.get(`answer-${question.id}`) || "") });
+            if (question.allow_multiple) {
+              const optionIds = $$(`input[name="answer-${question.id}"]:checked`, form).map((input) => input.value);
+              answers.push({ questionId: question.id, optionIds });
+            } else {
+              answers.push({ questionId: question.id, optionId: String(data.get(`answer-${question.id}`) || "") });
+            }
             continue;
           }
           if (["matching", "ordering"].includes(question.type)) {
@@ -1367,6 +1396,27 @@ document.addEventListener("click", (event) => {
     case "reader-zoom":
       readerZoom = Math.max(60, Math.min(150, readerZoom + Number(target.dataset.step)));
       render();
+      break;
+    case "reader-text-scale": {
+      const preferences = getReaderPreferences();
+      const textScale = Math.max(80, Math.min(160, preferences.textScale + Number(target.dataset.step)));
+      setReaderPreference("textScale", textScale);
+      break;
+    }
+    case "toggle-reader-comfort":
+      setReaderPreference("comfortMode", !getReaderPreferences().comfortMode);
+      break;
+    case "search-lesson-content":
+      searchLessonReaderContent();
+      break;
+    case "save-reader-word":
+      saveReaderSelectionWord();
+      break;
+    case "translate-reader-selection":
+      translateReaderSelection();
+      break;
+    case "speak-reader-selection":
+      speakReaderSelection();
       break;
     case "toggle-reader-bookmark": {
       const bookmarks = getReaderBookmarks(activeLessonId);
@@ -1816,6 +1866,12 @@ document.addEventListener("click", (event) => {
     case "add-page-true-false":
       openLessonPageTrueFalseForm(target.dataset.pageId);
       break;
+    case "edit-page-true-false":
+      openLessonPageTrueFalseForm(target.dataset.pageId, target.dataset.questionId);
+      break;
+    case "settings-page-true-false":
+      openLessonPageTrueFalseSettings(target.dataset.pageId);
+      break;
     case "add-audio-recording":
       openAudioRecordingForm(target.dataset.pageId);
       break;
@@ -1857,6 +1913,9 @@ document.addEventListener("click", (event) => {
       break;
     case "edit-page-multiple-choice":
       openLessonPageMultipleChoiceForm(target.dataset.pageId, target.dataset.questionId);
+      break;
+    case "settings-page-multiple-choice":
+      openLessonPageMultipleChoiceSettings(target.dataset.pageId);
       break;
     case "delete-page-multiple-choice":
       deleteLessonPageMultipleChoiceQuestion(target.dataset.pageId, target.dataset.questionId);
@@ -1952,6 +2011,24 @@ document.addEventListener("click", (event) => {
       break;
     case "editor-insert-symbol":
       insertEditorSymbol(target.dataset.symbol);
+      break;
+    case "editor-direction":
+      applyEditorDirection(target.dataset.direction);
+      break;
+    case "editor-insert-link":
+      openEditorLinkForm();
+      break;
+    case "editor-insert-blockquote":
+      insertEditorRichBlock("blockquote");
+      break;
+    case "editor-insert-callout":
+      insertEditorRichBlock(target.dataset.callout);
+      break;
+    case "editor-insert-equation":
+      openEditorEquationForm();
+      break;
+    case "editor-insert-code":
+      openEditorCodeForm();
       break;
     case "insert-editor-pinterest": {
       if (state.role !== "teacher" || readerMode !== "edit") break;
@@ -2101,9 +2178,35 @@ document.addEventListener("click", (event) => {
       }
       break;
     case "edit-cloud-activity": editCloudActivity(id); break;
+    case "delete-cloud-activity": {
+      if (!window.confirm("حذف النشاط وجميع تسليماته وأسئلته نهائيًا؟")) break;
+      (async () => {
+        try {
+          await cloudflareDeleteActivity(id);
+          render();
+          notify("تم حذف النشاط.");
+        } catch (error) {
+          notify(error.message || "تعذر حذف النشاط.");
+        }
+      })();
+      break;
+    }
     case "add-cloud-question": addCloudQuestion(id); break;
     case "view-cloud-submissions": viewCloudSubmissions(id); break;
     case "review-cloud-submission": reviewCloudSubmission(id); break;
+    case "approve-cloud-submission": {
+      (async () => {
+        try {
+          await cloudflareApproveSubmission(id);
+          closeModal();
+          render();
+          notify("تم اعتماد النتيجة نهائيًا.");
+        } catch (error) {
+          notify(error.message || "تعذر اعتماد النتيجة.");
+        }
+      })();
+      break;
+    }
     case "view-own-submission": viewOwnSubmission(id); break;
     case "view-cloud-lesson": viewCloudLesson(id); break;
     case "solve-cloud-activity": solveCloudActivity(id); break;

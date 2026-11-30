@@ -280,6 +280,10 @@ async function cloudflareDeleteLesson(id) {
   return itqanApi(`/api/lessons/${encodeURIComponent(id)}`, { method: "DELETE", body: "{}" });
 }
 
+async function cloudflareDeleteActivity(id) {
+  return itqanApi(`/api/activities/${encodeURIComponent(id)}`, { method: "DELETE", body: "{}" });
+}
+
 async function cloudflareCreateCourse(course) {
   return itqanApi("/api/courses", { method: "POST", body: JSON.stringify(course) });
 }
@@ -401,6 +405,13 @@ async function cloudflareGradeSubmission(submissionId, score, maxScore) {
   return itqanApi("/api/grades", {
     method: "POST",
     body: JSON.stringify({ submissionId, score, maxScore }),
+  });
+}
+
+async function cloudflareApproveSubmission(submissionId) {
+  return itqanApi(`/api/submissions/${encodeURIComponent(submissionId)}/approve`, {
+    method: "POST",
+    body: "{}",
   });
 }
 

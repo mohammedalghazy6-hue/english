@@ -19,6 +19,19 @@
 .lesson-page-spread { display: flex; align-items: flex-start; justify-content: center; gap: 14px; width: 100%; }
 .lesson-page-spread .lesson-paper { width: min(46vw,560px); }
 .reader-show-tools { position: absolute; z-index: 8; bottom: 14px; left: 14px; padding: 9px 13px; color: white; background: var(--blue-dark); border: 0; border-radius: 9px; box-shadow: 0 3px 12px #172b2940; font-size: 11px; }
+.reader-screen .reader-rich-body { font-size: calc(1em * var(--reader-text-scale, 1)); }
+.reader-comfort-mode { background: #f2ead8 !important; }
+.reader-comfort-mode .lesson-paper { --page-background: #fffaf0 !important; }
+.reader-comfort-mode .reader-rich-body { max-width: 72ch; margin-inline: auto; line-height: 1.95 !important; }
+.reader-rich-body mark[data-reader-search] { background: #ffe08a; color: inherit; box-shadow: 0 0 0 2px #ffe08a; }
+.lesson-callout, .lesson-equation { display: block; margin: 12px 0; padding: 10px 12px; border-radius: 8px; }
+.lesson-callout-info { background: #eef6ff; border-right: 4px solid #5e96c7; }
+.lesson-callout-warning { background: #fff4dd; border-right: 4px solid #d49536; }
+.lesson-callout-definition { background: #edf8f1; border-right: 4px solid #64a678; }
+.lesson-callout-example { background: #f6efff; border-right: 4px solid #9271b7; }
+.lesson-equation { width: fit-content; max-width: 100%; padding: 8px 14px; overflow-wrap: anywhere; background: #f4f6f8; border: 1px solid #dde4ea; font-family: Cambria, "Times New Roman", serif; font-size: 1.1em; }
+.lesson-editor-content blockquote, .reader-rich-body blockquote { margin: 12px 0; padding: 8px 14px; color: #50616d; background: #f7f9fb; border-right: 4px solid #a9b7c2; }
+.lesson-editor-content pre, .reader-rich-body pre { direction: ltr; overflow-x: auto; padding: 12px; background: #17212b; border-radius: 8px; color: #eef5f7; text-align: left; white-space: pre-wrap; }
 .reader-rich-body mark[data-reader-highlight] { padding: 0 .08em; color: inherit; }
 .reader-rich-body mark[data-reader-highlight="#fff2a8"] { background-color: #fff2a8; }
 .reader-rich-body mark[data-reader-highlight="#bfe8c5"] { background-color: #bfe8c5; }

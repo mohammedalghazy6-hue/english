@@ -161,6 +161,81 @@ function insertEditorSymbol(symbol) {
   persistRichEditor();
 }
 
+function applyEditorDirection(direction) {
+  if (!["rtl", "ltr"].includes(direction)) return;
+  const editor = restoreEditorSelection();
+  if (!editor) return;
+  editor.dir = direction;
+  const selection = window.getSelection();
+  if (selection?.rangeCount) {
+    const range = selection.getRangeAt(0);
+    const container = range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+      ? range.commonAncestorContainer
+      : range.commonAncestorContainer.parentElement;
+    const block = container?.closest("p,h1,h2,h3,li,td,th,blockquote");
+    if (block) block.dir = direction;
+  }
+  persistRichEditor();
+}
+
+function openEditorLinkForm() {
+  if (!restoreEditorSelection()) return;
+  openModal("إدراج رابط تشعبي", `<form>
+    <label class="field"><span>نص الرابط</span><input name="label" maxlength="300"></label>
+    <label class="field"><span>الرابط</span><input name="url" type="url" maxlength="2048" placeholder="https://" required></label>
+    <div class="form-actions"><button class="button" type="submit">إدراج</button><button type="button" class="button ghost" data-action="close-modal">إلغاء</button></div>
+  </form>`, (data) => {
+    const url = safeWebUrl(String(data.get("url") || "").trim());
+    const label = String(data.get("label") || "").trim();
+    if (!url) {
+      notify("أدخل رابطًا يبدأ بـ HTTP أو HTTPS.");
+      return;
+    }
+    const selection = window.getSelection();
+    const text = label || (selection?.toString().trim()) || "رابط";
+    insertEditorHtml(`<a href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(text)}</a>`);
+    closeModal();
+  });
+}
+
+function insertEditorRichBlock(type) {
+  const kinds = {
+    blockquote: '<blockquote><p>اكتب الاقتباس هنا.</p></blockquote>',
+    info: '<aside class="lesson-callout lesson-callout-info"><strong>معلومة</strong><p>اكتب المعلومة هنا.</p></aside>',
+    warning: '<aside class="lesson-callout lesson-callout-warning"><strong>تنبيه</strong><p>اكتب التنبيه هنا.</p></aside>',
+    definition: '<aside class="lesson-callout lesson-callout-definition"><strong>تعريف</strong><p>اكتب التعريف هنا.</p></aside>',
+    example: '<aside class="lesson-callout lesson-callout-example"><strong>مثال تطبيقي</strong><p>اكتب المثال هنا.</p></aside>',
+  };
+  if (!kinds[type]) return;
+  insertEditorHtml(kinds[type]);
+}
+
+function openEditorEquationForm() {
+  openModal("إدراج معادلة رياضية", `<form>
+    <label class="field"><span>المعادلة</span><input name="equation" maxlength="1000" dir="ltr" placeholder="x² + y² = z²" required></label>
+    <div class="form-actions"><button class="button" type="submit">إدراج</button><button type="button" class="button ghost" data-action="close-modal">إلغاء</button></div>
+  </form>`, (data) => {
+    const equation = String(data.get("equation") || "").trim();
+    if (!equation) return;
+    insertEditorHtml(`<span class="lesson-equation" dir="ltr" lang="und">${escapeHTML(equation)}</span>`);
+    closeModal();
+  });
+}
+
+function openEditorCodeForm() {
+  openModal("إدراج مقطع برمجي", `<form>
+    <label class="field"><span>لغة البرمجة (اختياري)</span><input name="language" maxlength="50" placeholder="JavaScript"></label>
+    <label class="field"><span>الكود</span><textarea name="code" maxlength="20000" rows="8" dir="ltr" required></textarea></label>
+    <div class="form-actions"><button class="button" type="submit">إدراج</button><button type="button" class="button ghost" data-action="close-modal">إلغاء</button></div>
+  </form>`, (data) => {
+    const code = String(data.get("code") || "").trim();
+    const language = String(data.get("language") || "").trim();
+    if (!code) return;
+    insertEditorHtml(`<pre${language ? ` data-language="${escapeHTML(language)}"` : ""}><code dir="ltr">${escapeHTML(code)}</code></pre>`);
+    closeModal();
+  });
+}
+
 function insertEditorTable() {
   const table = document.createElement("table");
   table.style.width = "100%";

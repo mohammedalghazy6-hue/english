@@ -1477,6 +1477,12 @@ export default {
           env.DB.prepare("SELECT COUNT(*) AS count FROM activities WHERE teacher_id = ?").bind(session.user_id),
           env.DB.prepare("SELECT COUNT(*) AS count FROM submissions s JOIN activities a ON a.id = s.activity_id WHERE a.teacher_id = ? AND s.status != 'draft'").bind(session.user_id),
           env.DB.prepare("SELECT COUNT(*) AS count FROM notifications WHERE recipient_role = 'teacher' AND recipient_id = ? AND read = 0").bind(session.user_id),
+          env.DB.prepare("SELECT COUNT(*) AS count FROM activities WHERE teacher_id = ? AND status = 'published'").bind(session.user_id),
+          env.DB.prepare("SELECT COUNT(*) AS count FROM activities WHERE teacher_id = ? AND status = 'draft'").bind(session.user_id),
+          env.DB.prepare("SELECT COUNT(*) AS count FROM activities WHERE teacher_id = ? AND status = 'archived'").bind(session.user_id),
+          env.DB.prepare("SELECT COUNT(*) AS count FROM submissions s JOIN activities a ON a.id = s.activity_id LEFT JOIN grades g ON g.submission_id = s.id WHERE a.teacher_id = ? AND s.status != 'draft' AND s.status = 'submitted'").bind(session.user_id),
+          env.DB.prepare("SELECT COUNT(*) AS count FROM submissions s JOIN activities a ON a.id = s.activity_id LEFT JOIN grades g ON g.submission_id = s.id WHERE a.teacher_id = ? AND s.status = 'graded'").bind(session.user_id),
+          env.DB.prepare("SELECT COUNT(*) AS count FROM grades g JOIN submissions s ON s.id = g.submission_id JOIN activities a ON a.id = s.activity_id WHERE a.teacher_id = ? AND g.approved_at IS NULL").bind(session.user_id),
         ]);
         const count = (index) => Number(counts[index]?.results?.[0]?.count || 0);
         return json({
@@ -1487,6 +1493,12 @@ export default {
             activities: count(3),
             submissions: count(4),
             unreadNotifications: count(5),
+            publishedActivities: count(6),
+            draftActivities: count(7),
+            archivedActivities: count(8),
+            awaitingCorrection: count(9),
+            correctedActivities: count(10),
+            awaitingApproval: count(11),
           },
         }, 200, cors);
       }
@@ -2279,6 +2291,77 @@ export default {
         return json({ ok: true }, 200, cors);
       }
 
+      if (url.pathname === "/api/question-banks" && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const rows = await env.DB.prepare(`
+          SELECT * FROM question_banks
+          WHERE owner_id = ? OR visibility = 'central' OR (visibility = 'shared' AND owner_id != ?)
+          ORDER BY updated_at DESC
+        `).bind(session.user_id, session.user_id).all();
+        return json({ banks: rows.results || [] }, 200, cors);
+      }
+
+      if (url.pathname === "/api/question-banks" && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const body = await readJson(request);
+        const name = String(body.name || "").trim();
+        if (!name || name.length > 120) return json({ error: "Bank name must contain 1 to 120 characters" }, 400, cors);
+        const visibility = ["private", "shared", "central"].includes(body.visibility) ? body.visibility : "private";
+        if (visibility === "central") return json({ error: "Only platform administration can create a central bank" }, 403, cors);
+        const id = randomId("question-bank-");
+        await env.DB.prepare(`
+          INSERT INTO question_banks (id, owner_id, name, description, visibility, category)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).bind(
+          id, session.user_id, name,
+          String(body.description || "").trim() || null,
+          visibility,
+          String(body.category || "").trim() || null,
+        ).run();
+        return json({ ok: true, bank: { id, name, visibility } }, 201, cors);
+      }
+
+      if (url.pathname.startsWith("/api/question-banks/") && request.method === "PATCH") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const bankId = decodeURIComponent(url.pathname.slice("/api/question-banks/".length));
+        const owned = await env.DB.prepare("SELECT id FROM question_banks WHERE id = ? AND owner_id = ?")
+          .bind(bankId, session.user_id).first();
+        if (!owned) return json({ error: "Question bank not found or not owned" }, 404, cors);
+        const body = await readJson(request);
+        const fields = [];
+        const values = [];
+        if (body.name !== undefined) {
+          const name = String(body.name || "").trim();
+          if (!name || name.length > 120) return json({ error: "Invalid bank name" }, 400, cors);
+          fields.push("name = ?"); values.push(name);
+        }
+        if (body.description !== undefined) { fields.push("description = ?"); values.push(String(body.description || "").trim() || null); }
+        if (body.category !== undefined) { fields.push("category = ?"); values.push(String(body.category || "").trim() || null); }
+        if (body.visibility !== undefined) {
+          if (!["private", "shared"].includes(body.visibility)) return json({ error: "Invalid bank visibility" }, 400, cors);
+          fields.push("visibility = ?"); values.push(body.visibility);
+        }
+        if (!fields.length) return json({ error: "No bank changes supplied" }, 400, cors);
+        fields.push("updated_at = ?"); values.push(new Date().toISOString(), bankId, session.user_id);
+        await env.DB.prepare(`UPDATE question_banks SET ${fields.join(", ")} WHERE id = ? AND owner_id = ?`)
+          .bind(...values).run();
+        return json({ ok: true }, 200, cors);
+      }
+
+      if (url.pathname.startsWith("/api/question-banks/") && request.method === "DELETE") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const bankId = decodeURIComponent(url.pathname.slice("/api/question-banks/".length));
+        const result = await env.DB.prepare(
+          "UPDATE question_banks SET is_active = 0, updated_at = ? WHERE id = ? AND owner_id = ?",
+        ).bind(new Date().toISOString(), bankId, session.user_id).run();
+        if (!Number(result.meta?.changes || 0)) return json({ error: "Question bank not found or not owned" }, 404, cors);
+        return json({ ok: true }, 200, cors);
+      }
+
       if (url.pathname === "/api/activities" && request.method === "GET") {
         const session = await getSession(env, request);
         if (!session) return json({ error: "Authentication required" }, 401, cors);
@@ -2289,7 +2372,8 @@ export default {
             "SELECT COUNT(*) AS count FROM activities WHERE teacher_id = ?",
           ).bind(session.user_id).first();
           rows = await env.DB.prepare(`
-            SELECT id, lesson_id, name, kind, description, status, starts_at, due_at, max_attempts, total_points, allow_late, show_grades, show_answers, created_at
+            SELECT id, lesson_id, name, kind, description, status, starts_at, due_at, max_attempts, total_points,
+                   allow_late, show_grades, show_answers, require_approval, allow_resubmission, closed_at, created_at
             FROM activities WHERE teacher_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?
           `).bind(session.user_id, limit, offset).all();
           rows.pagination = paginationMeta(count?.count, page, limit);
@@ -2310,6 +2394,10 @@ export default {
               )
               AND (ac.class_id IS NULL OR c.id IS NOT NULL)
               AND (ac.activity_id IS NULL OR cs.student_id = s.id)
+              AND (
+                NOT EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id)
+                OR EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id AND ast.student_id = s.id)
+              )
             ORDER BY a.created_at DESC LIMIT ? OFFSET ?
           `).bind(session.user_id, now, limit, offset).all();
           rows.pagination = paginationMeta((rows.results || []).length + (page > 1 ? offset : 0), page, limit);
@@ -2330,6 +2418,14 @@ export default {
         const dueAt = String(body.dueAt || "").trim() || null;
         const maxAttempts = body.maxAttempts === undefined ? 1 : Number(body.maxAttempts);
         const totalPoints = body.totalPoints === undefined ? 100 : Number(body.totalPoints);
+        const passingMarks = body.passingMarks === undefined ? 0 : Number(body.passingMarks);
+        const durationMinutes = body.durationMinutes === undefined ? 0 : Number(body.durationMinutes);
+        if (!Number.isInteger(passingMarks) || passingMarks < 0 || passingMarks > totalPoints) {
+          return json({ error: "Passing marks must be between 0 and total points" }, 400, cors);
+        }
+        if (!Number.isInteger(durationMinutes) || durationMinutes < 0 || durationMinutes > 1440) {
+          return json({ error: "Duration must be between 0 and 1440 minutes" }, 400, cors);
+        }
         if (body.showGrades !== undefined && typeof body.showGrades !== "boolean") {
           return json({ error: "showGrades must be a boolean" }, 400, cors);
         }
@@ -2368,10 +2464,30 @@ export default {
           ).bind(session.user_id, ...classIds).first();
           if (Number(ownedClasses?.count || 0) !== classIds.length) return json({ error: "One or more classes were not found" }, 404, cors);
         }
+        if (body.studentIds !== undefined && (!Array.isArray(body.studentIds) || body.studentIds.some((studentId) => typeof studentId !== "string"))) {
+          return json({ error: "studentIds must be an array of student ids" }, 400, cors);
+        }
+        const studentIds = Array.isArray(body.studentIds)
+          ? [...new Set(body.studentIds.filter((studentId) => typeof studentId === "string" && studentId))]
+          : [];
+        if (studentIds.length) {
+          const placeholders = studentIds.map(() => "?").join(", ");
+          const ownedStudents = await env.DB.prepare(
+            `SELECT COUNT(*) AS count FROM students WHERE teacher_id = ? AND id IN (${placeholders})`,
+          ).bind(session.user_id, ...studentIds).first();
+          if (Number(ownedStudents?.count || 0) !== studentIds.length) return json({ error: "One or more students were not found" }, 404, cors);
+        }
         const id = randomId("activity-");
         const statements = [env.DB.prepare(`
-          INSERT INTO activities (id, teacher_id, lesson_id, name, kind, description, status, starts_at, due_at, max_attempts, total_points, allow_late, show_grades, show_answers)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO activities (
+            id, teacher_id, lesson_id, name, kind, description, status, starts_at, due_at,
+            max_attempts, total_points, allow_late, show_grades, show_answers,
+            require_approval, allow_resubmission, passing_marks, duration_minutes,
+            grading_policy, randomize_questions, randomize_options, allow_navigation,
+            allow_answer_change, show_progress, allow_early_submit, show_score,
+            show_correct_answers, show_feedback, show_model_answers, subject, cover_url
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).bind(
           id,
           session.user_id,
@@ -2387,11 +2503,33 @@ export default {
           body.allowLate ? 1 : 0,
           body.showGrades === true ? 1 : 0,
           body.showAnswers === true ? 1 : 0,
+          body.requireApproval === false ? 0 : 1,
+          body.allowResubmission === false ? 0 : 1,
+          passingMarks,
+          durationMinutes,
+          ["highest", "latest", "first", "selected"].includes(body.gradingPolicy) ? body.gradingPolicy : "highest",
+          body.randomizeQuestions === true ? 1 : 0,
+          body.randomizeOptions === true ? 1 : 0,
+          body.allowNavigation === false ? 0 : 1,
+          body.allowAnswerChange === false ? 0 : 1,
+          body.showProgress === false ? 0 : 1,
+          body.allowEarlySubmit === false ? 0 : 1,
+          body.showScore === false ? 0 : 1,
+          body.showCorrectAnswers === true ? 1 : 0,
+          body.showFeedback === false ? 0 : 1,
+          body.showModelAnswers === true ? 1 : 0,
+          String(body.subject || "").trim().slice(0, 120) || null,
+          typeof body.coverUrl === "string" ? body.coverUrl.trim().slice(0, 2048) || null : null,
         )];
         for (const classId of classIds) {
           statements.push(env.DB.prepare(
             "INSERT INTO activity_classes (activity_id, class_id) VALUES (?, ?)",
           ).bind(id, classId));
+        }
+        for (const studentId of studentIds) {
+          statements.push(env.DB.prepare(
+            "INSERT INTO activity_students (activity_id, student_id) VALUES (?, ?)",
+          ).bind(id, studentId));
         }
         await env.DB.batch(statements);
         return json({ ok: true, activity: { id, name, kind, status } }, 201, cors);
@@ -2462,6 +2600,47 @@ export default {
           if (typeof body.showAnswers !== "boolean") return json({ error: "showAnswers must be a boolean" }, 400, cors);
           addField("show_answers", body.showAnswers ? 1 : 0);
         }
+        if (body.requireApproval !== undefined) {
+          if (typeof body.requireApproval !== "boolean") return json({ error: "requireApproval must be a boolean" }, 400, cors);
+          addField("require_approval", body.requireApproval ? 1 : 0);
+        }
+        if (body.allowResubmission !== undefined) {
+          if (typeof body.allowResubmission !== "boolean") return json({ error: "allowResubmission must be a boolean" }, 400, cors);
+          addField("allow_resubmission", body.allowResubmission ? 1 : 0);
+        }
+        const examBooleanFields = {
+          randomizeQuestions: "randomize_questions",
+          randomizeOptions: "randomize_options",
+          allowNavigation: "allow_navigation",
+          allowAnswerChange: "allow_answer_change",
+          showProgress: "show_progress",
+          allowEarlySubmit: "allow_early_submit",
+          showScore: "show_score",
+          showCorrectAnswers: "show_correct_answers",
+          showFeedback: "show_feedback",
+          showModelAnswers: "show_model_answers",
+        };
+        for (const [bodyKey, column] of Object.entries(examBooleanFields)) {
+          if (body[bodyKey] !== undefined) {
+            if (typeof body[bodyKey] !== "boolean") return json({ error: `${bodyKey} must be a boolean` }, 400, cors);
+            addField(column, body[bodyKey] ? 1 : 0);
+          }
+        }
+        if (body.passingMarks !== undefined) {
+          const passingMarks = Number(body.passingMarks);
+          if (!Number.isInteger(passingMarks) || passingMarks < 0) return json({ error: "Invalid passing marks" }, 400, cors);
+          addField("passing_marks", passingMarks);
+        }
+        if (body.durationMinutes !== undefined) {
+          const durationMinutes = Number(body.durationMinutes);
+          if (!Number.isInteger(durationMinutes) || durationMinutes < 0 || durationMinutes > 1440) return json({ error: "Invalid exam duration" }, 400, cors);
+          addField("duration_minutes", durationMinutes);
+        }
+        if (body.gradingPolicy !== undefined) {
+          if (!["highest", "latest", "first", "selected"].includes(body.gradingPolicy)) return json({ error: "Invalid grading policy" }, 400, cors);
+          addField("grading_policy", body.gradingPolicy);
+        }
+        if (body.subject !== undefined) addField("subject", String(body.subject || "").trim().slice(0, 120) || null);
         const startsAt = body.startsAt === undefined ? current.starts_at : String(body.startsAt || "").trim() || null;
         const dueAt = body.dueAt === undefined ? current.due_at : String(body.dueAt || "").trim() || null;
         const status = body.status === undefined ? null : body.status;
@@ -2496,8 +2675,40 @@ export default {
             ).bind(activityId, classId));
           }
         }
+        if (body.studentIds !== undefined) {
+          if (!Array.isArray(body.studentIds) || body.studentIds.some((id) => typeof id !== "string")) {
+            return json({ error: "studentIds must be an array of student ids" }, 400, cors);
+          }
+          const studentIds = [...new Set(body.studentIds)];
+          if (studentIds.length) {
+            const placeholders = studentIds.map(() => "?").join(", ");
+            const owned = await env.DB.prepare(
+              `SELECT COUNT(*) AS count FROM students WHERE teacher_id = ? AND id IN (${placeholders})`,
+            ).bind(session.user_id, ...studentIds).first();
+            if (Number(owned?.count || 0) !== studentIds.length) return json({ error: "One or more students were not found" }, 404, cors);
+          }
+          statements.push(env.DB.prepare("DELETE FROM activity_students WHERE activity_id = ?").bind(activityId));
+          for (const studentId of studentIds) {
+            statements.push(env.DB.prepare(
+              "INSERT INTO activity_students (activity_id, student_id) VALUES (?, ?)",
+            ).bind(activityId, studentId));
+          }
+        }
         if (!statements.length) return json({ error: "No activity changes were supplied" }, 400, cors);
         await env.DB.batch(statements);
+        return json({ ok: true }, 200, cors);
+      }
+
+      if (url.pathname.startsWith("/api/activities/") && request.method === "DELETE") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const activityId = decodeURIComponent(url.pathname.slice("/api/activities/".length));
+        const owned = await env.DB.prepare(
+          "SELECT id FROM activities WHERE id = ? AND teacher_id = ?",
+        ).bind(activityId, session.user_id).first();
+        if (!owned) return json({ error: "Activity not found" }, 404, cors);
+        await env.DB.prepare("DELETE FROM activities WHERE id = ? AND teacher_id = ?")
+          .bind(activityId, session.user_id).run();
         return json({ ok: true }, 200, cors);
       }
 
@@ -2518,6 +2729,16 @@ export default {
             .bind(String(body.lessonId), session.user_id).first();
           if (!owned) return json({ error: "Lesson not found" }, 404, cors);
         }
+        let bankId = null;
+        if (body.bankId) {
+          bankId = String(body.bankId);
+          const accessibleBank = await env.DB.prepare(`
+            SELECT id FROM question_banks
+            WHERE id = ? AND is_active = 1
+              AND (owner_id = ? OR visibility = 'shared' OR visibility = 'central')
+          `).bind(bankId, session.user_id).first();
+          if (!accessibleBank) return json({ error: "Question bank not found or inaccessible" }, 404, cors);
+        }
         const type = [
           "multiple_choice", "true_false", "short_answer", "long_answer",
           "fill_blank", "matching", "ordering", "translation",
@@ -2532,8 +2753,8 @@ export default {
           return json({ error: "Question options must contain non-empty text up to 500 characters" }, 400, cors);
         }
         if (["multiple_choice", "true_false"].includes(type)
-          && (options.length < 2 || options.filter((option) => option.isCorrect === true).length !== 1)) {
-          return json({ error: "Objective questions need at least two options and exactly one correct answer" }, 400, cors);
+          && (options.length < 2 || options.filter((option) => option.isCorrect === true).length < 1)) {
+          return json({ error: "Objective questions need at least two options and at least one correct answer" }, 400, cors);
         }
         let mediaUrl = null;
         if (typeof body.mediaUrl === "string" && body.mediaUrl.trim()) {
@@ -2547,14 +2768,20 @@ export default {
         }
         const id = randomId("question-");
         const statements = [env.DB.prepare(`
-          INSERT INTO questions (id, teacher_id, code, activity_id, lesson_id, prompt, type, points, correct_answer, explanation, alternatives, source_references, media_url, sort_order)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO questions (
+            id, teacher_id, code, activity_id, lesson_id, bank_id, prompt, type, points,
+            correct_answer, explanation, alternatives, source_references, media_url, sort_order,
+            allow_multiple, shuffle_options, difficulty, wrong_explanation, time_limit_seconds,
+            category, skill, question_data, partial_credit
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).bind(
           id,
           session.user_id,
           code,
           body.activityId ? String(body.activityId) : null,
           body.lessonId ? String(body.lessonId) : null,
+          bankId,
           prompt,
           type,
           points,
@@ -2564,6 +2791,15 @@ export default {
           typeof body.references === "string" ? body.references : null,
           mediaUrl,
           Number.isInteger(body.sortOrder) ? body.sortOrder : 0,
+          body.allowMultiple === true ? 1 : 0,
+          body.shuffleOptions === true ? 1 : 0,
+          ["easy", "medium", "hard"].includes(body.difficulty) ? body.difficulty : "medium",
+          typeof body.wrongExplanation === "string" ? body.wrongExplanation : null,
+          Number.isInteger(body.timeLimitSeconds) ? Math.max(0, Math.min(7200, body.timeLimitSeconds)) : 0,
+          typeof body.category === "string" ? body.category.trim().slice(0, 120) : null,
+          typeof body.skill === "string" ? body.skill.trim().slice(0, 120) : null,
+          typeof body.questionData === "object" ? JSON.stringify(body.questionData).slice(0, 20000) : null,
+          body.partialCredit === true ? 1 : 0,
         )];
         options.forEach((option, index) => {
           statements.push(env.DB.prepare(`
@@ -2964,6 +3200,10 @@ export default {
                     WHERE ac.activity_id = a.id AND cs.student_id = s.id
                   )
                 )
+                AND (
+                  NOT EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id)
+                  OR EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id AND ast.student_id = s.id)
+                )
             `).bind(session.user_id, activityId, new Date().toISOString()).first();
         if (!activity) return json({ error: "Activity not found" }, 404, cors);
         const now = Date.now();
@@ -2975,11 +3215,13 @@ export default {
         const questions = session.role === "teacher"
           ? await env.DB.prepare(`
               SELECT id, code, prompt, type, points, correct_answer, explanation, alternatives,
-                     source_references, sort_order
+                     source_references, sort_order, allow_multiple, shuffle_options, difficulty,
+                     wrong_explanation, time_limit_seconds
               FROM questions WHERE activity_id = ? ORDER BY sort_order
             `).bind(activityId).all()
           : await env.DB.prepare(`
-              SELECT id, code, prompt, type, points, media_url, sort_order
+              SELECT id, code, prompt, type, points, media_url, sort_order,
+                     allow_multiple, shuffle_options, difficulty, time_limit_seconds
               FROM questions WHERE activity_id = ? ORDER BY sort_order
             `).bind(activityId).all();
         const safeQuestions = [];
@@ -3015,9 +3257,9 @@ export default {
               SELECT s.id, s.activity_id, s.student_id, s.attempt_number, s.status,
                      s.started_at, s.submitted_at, s.ended_at,
                      a.show_answers,
-                     CASE WHEN a.show_grades = 1 THEN g.score ELSE NULL END AS score,
-                     CASE WHEN a.show_grades = 1 THEN g.max_score ELSE NULL END AS max_score,
-                     CASE WHEN a.show_grades = 1 THEN g.graded_at ELSE NULL END AS graded_at
+                     CASE WHEN a.show_grades = 1 AND g.approved_at IS NOT NULL THEN g.score ELSE NULL END AS score,
+                     CASE WHEN a.show_grades = 1 AND g.approved_at IS NOT NULL THEN g.max_score ELSE NULL END AS max_score,
+                     CASE WHEN a.show_grades = 1 AND g.approved_at IS NOT NULL THEN g.graded_at ELSE NULL END AS graded_at
               FROM submissions s
               JOIN activities a ON a.id = s.activity_id
               JOIN students st ON st.id = s.student_id AND a.teacher_id = st.teacher_id
@@ -3075,7 +3317,8 @@ export default {
         }
         const now = new Date();
         const activity = await env.DB.prepare(`
-          SELECT a.id, a.teacher_id, a.max_attempts, a.starts_at, a.due_at, a.allow_late
+          SELECT a.id, a.kind, a.teacher_id, a.max_attempts, a.starts_at, a.due_at, a.allow_late,
+                 a.require_approval, a.allow_resubmission
           FROM activities a
           JOIN students s ON s.id = ? AND s.teacher_id = a.teacher_id
           WHERE a.id = ? AND (
@@ -3090,6 +3333,10 @@ export default {
                 JOIN class_students cs ON cs.class_id = ac.class_id
                 WHERE ac.activity_id = a.id AND cs.student_id = s.id
               )
+            )
+            AND (
+              NOT EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id)
+              OR EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id AND ast.student_id = s.id)
             )
         `).bind(session.user_id, activityId, now.toISOString()).first();
         if (!activity) return json({ error: "Activity not found" }, 404, cors);
@@ -3139,10 +3386,19 @@ export default {
         }
 
         const existingDraft = await env.DB.prepare(`
-          SELECT id, attempt_number, started_at FROM submissions
+          SELECT id, attempt_number, started_at, expires_at FROM submissions
           WHERE activity_id = ? AND student_id = ? AND status = 'draft'
           ORDER BY updated_at DESC LIMIT 1
         `).bind(activityId, session.user_id).first();
+        if (existingDraft?.expires_at && now.getTime() > Date.parse(existingDraft.expires_at)) {
+          await env.DB.prepare(
+            "UPDATE submissions SET status = 'submitted', submitted_at = ?, ended_at = ?, updated_at = ? WHERE id = ?",
+          ).bind(existingDraft.expires_at, existingDraft.expires_at, now.toISOString(), existingDraft.id).run();
+          await env.DB.prepare(
+            "INSERT INTO exam_attempt_events (id, exam_id, attempt_id, student_id, event_type, event_data, result) VALUES (?, ?, ?, ?, 'expired', '{}', 'auto_submitted')",
+          ).bind(randomId("exam-event-"), activityId, existingDraft.id, session.user_id).run();
+          return json({ error: "Exam attempt expired", expired: true }, 410, cors);
+        }
         let submissionId = existingDraft?.id;
         let attemptNumber = Number(existingDraft?.attempt_number || 0);
         const statements = [];
@@ -3178,6 +3434,11 @@ export default {
           ));
         }
         await env.DB.batch(statements);
+        if (activity.kind === "exam") {
+          await env.DB.prepare(
+            "INSERT INTO exam_attempt_events (id, exam_id, attempt_id, student_id, event_type, event_data, result) VALUES (?, ?, ?, ?, 'answer_saved', '{}', 'processed')",
+          ).bind(randomId("exam-event-"), activityId, submissionId, session.user_id).run();
+        }
         return json({ ok: true, submissionId, attemptNumber, status: "draft" }, 200, cors);
       }
 
@@ -3209,9 +3470,9 @@ export default {
           ? await env.DB.prepare(`
               SELECT s.id, s.activity_id, a.name AS activity_name, a.kind, a.due_at,
                      s.attempt_number, s.status, s.submitted_at, s.created_at,
-                     CASE WHEN a.show_grades = 1 THEN g.score ELSE NULL END AS score,
-                     CASE WHEN a.show_grades = 1 THEN g.max_score ELSE NULL END AS max_score,
-                     CASE WHEN a.show_grades = 1 THEN g.graded_at ELSE NULL END AS graded_at
+                     CASE WHEN a.show_grades = 1 AND g.approved_at IS NOT NULL THEN g.score ELSE NULL END AS score,
+                     CASE WHEN a.show_grades = 1 AND g.approved_at IS NOT NULL THEN g.max_score ELSE NULL END AS max_score,
+                     CASE WHEN a.show_grades = 1 AND g.approved_at IS NOT NULL THEN g.graded_at ELSE NULL END AS graded_at
               FROM submissions s
               JOIN activities a ON a.id = s.activity_id
               JOIN students st ON st.id = s.student_id
@@ -3221,9 +3482,9 @@ export default {
           : await env.DB.prepare(`
               SELECT s.id, s.activity_id, a.name AS activity_name, a.kind, a.due_at,
                      s.attempt_number, s.status, s.submitted_at, s.created_at,
-                     CASE WHEN a.show_grades = 1 THEN g.score ELSE NULL END AS score,
-                     CASE WHEN a.show_grades = 1 THEN g.max_score ELSE NULL END AS max_score,
-                     CASE WHEN a.show_grades = 1 THEN g.graded_at ELSE NULL END AS graded_at
+                     CASE WHEN a.show_grades = 1 AND g.approved_at IS NOT NULL THEN g.score ELSE NULL END AS score,
+                     CASE WHEN a.show_grades = 1 AND g.approved_at IS NOT NULL THEN g.max_score ELSE NULL END AS max_score,
+                     CASE WHEN a.show_grades = 1 AND g.approved_at IS NOT NULL THEN g.graded_at ELSE NULL END AS graded_at
               FROM submissions s
               JOIN activities a ON a.id = s.activity_id
               JOIN students st ON st.id = s.student_id
@@ -3234,6 +3495,393 @@ export default {
           ? await env.DB.prepare("SELECT COUNT(*) AS count FROM submissions WHERE student_id = ? AND activity_id = ?").bind(session.user_id, activityId).first()
           : await env.DB.prepare("SELECT COUNT(*) AS count FROM submissions WHERE student_id = ?").bind(session.user_id).first();
         return json({ submissions: rows.results || [], pagination: paginationMeta(count?.count, page, limit) }, 200, cors);
+      }
+
+      if (/^\/api\/exams\/[^/]+\/attempts\/[^/]+\/events$/.test(url.pathname) && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const parts = url.pathname.split("/");
+        const examId = decodeURIComponent(parts[3] || "");
+        const attemptId = decodeURIComponent(parts[5] || "");
+        const owned = await env.DB.prepare(
+          "SELECT id FROM activities WHERE id = ? AND teacher_id = ?",
+        ).bind(examId, session.user_id).first();
+        if (!owned) return json({ error: "Exam not found" }, 404, cors);
+        const rows = await env.DB.prepare(`
+          SELECT id, student_id, event_type, event_data, result, created_at
+          FROM exam_attempt_events
+          WHERE exam_id = ? AND attempt_id = ?
+          ORDER BY created_at ASC
+        `).bind(examId, attemptId).all();
+        return json({ events: rows.results || [] }, 200, cors);
+      }
+
+      if (/^\/api\/exams\/[^/]+\/report$/.test(url.pathname) && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const examId = decodeURIComponent(url.pathname.split("/")[3] || "");
+        const exam = await env.DB.prepare(
+          "SELECT * FROM activities WHERE id = ? AND teacher_id = ? AND kind = 'exam'",
+        ).bind(examId, session.user_id).first();
+        if (!exam) return json({ error: "Exam not found" }, 404, cors);
+        const [targets, participants, submitted, averages, questionStats] = await env.DB.batch([
+          env.DB.prepare(`
+            SELECT COUNT(DISTINCT st.id) AS count
+            FROM students st
+            WHERE st.teacher_id = ? AND st.active = 1
+              AND (
+                EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = ? AND ast.student_id = st.id)
+                OR (
+                  NOT EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = ?)
+                  AND (
+                    NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = ?)
+                    OR EXISTS (
+                      SELECT 1 FROM activity_classes ac
+                      JOIN class_students cs ON cs.class_id = ac.class_id
+                      WHERE ac.activity_id = ? AND cs.student_id = st.id
+                    )
+                  )
+                )
+              )
+          `).bind(session.user_id, examId, examId, examId, examId),
+          env.DB.prepare("SELECT COUNT(DISTINCT student_id) AS count FROM submissions WHERE activity_id = ?").bind(examId),
+          env.DB.prepare("SELECT COUNT(DISTINCT student_id) AS count FROM submissions WHERE activity_id = ? AND status != 'draft'").bind(examId),
+          env.DB.prepare(`
+            SELECT COUNT(g.id) AS count, AVG(100.0 * g.score / g.max_score) AS average,
+                   MAX(100.0 * g.score / g.max_score) AS highest,
+                   MIN(100.0 * g.score / g.max_score) AS lowest
+            FROM grades g JOIN submissions s ON s.id = g.submission_id
+            WHERE s.activity_id = ? AND g.approved_at IS NOT NULL
+          `).bind(examId),
+          env.DB.prepare(`
+            SELECT q.id, q.prompt, q.type,
+                   COUNT(an.id) AS answer_count,
+                   SUM(CASE WHEN an.is_correct = 1 THEN 1 ELSE 0 END) AS correct_count,
+                   SUM(CASE WHEN an.is_correct = 0 THEN 1 ELSE 0 END) AS incorrect_count
+            FROM questions q
+            LEFT JOIN answers an ON an.question_id = q.id
+            JOIN submissions s ON s.id = an.submission_id
+            WHERE q.activity_id = ? AND s.status != 'draft'
+            GROUP BY q.id, q.prompt, q.type
+            ORDER BY correct_count ASC
+          `).bind(examId),
+        ]);
+        const targetCount = Number(targets.results?.[0]?.count || 0);
+        const participantCount = Number(participants.results?.[0]?.count || 0);
+        const completedCount = Number(submitted.results?.[0]?.count || 0);
+        const averageRow = averages.results?.[0] || {};
+        const passingMarks = Number(exam.passing_marks || 0);
+        return json({
+          report: {
+            targetCount,
+            participantCount,
+            completedCount,
+            absentCount: Math.max(0, targetCount - participantCount),
+            participationRate: targetCount ? Math.round((participantCount / targetCount) * 100) : 0,
+            approvedResultCount: Number(averageRow.count || 0),
+            averagePercentage: averageRow.average == null ? null : Number(averageRow.average),
+            highestPercentage: averageRow.highest == null ? null : Number(averageRow.highest),
+            lowestPercentage: averageRow.lowest == null ? null : Number(averageRow.lowest),
+            passingMarks,
+            questions: (questionStats.results || []).map((row) => ({
+              id: row.id,
+              prompt: row.prompt,
+              type: row.type,
+              answerCount: Number(row.answer_count || 0),
+              correctCount: Number(row.correct_count || 0),
+              incorrectCount: Number(row.incorrect_count || 0),
+            })),
+          },
+        }, 200, cors);
+      }
+
+      if (/^\/api\/exams\/[^/]+\/random-questions$/.test(url.pathname) && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const examId = decodeURIComponent(url.pathname.split("/")[3] || "");
+        const owned = await env.DB.prepare("SELECT id FROM activities WHERE id = ? AND teacher_id = ? AND kind = 'exam'")
+          .bind(examId, session.user_id).first();
+        if (!owned) return json({ error: "Exam not found" }, 404, cors);
+        const body = await readJson(request);
+        const bankId = String(body.bankId || "");
+        const count = Number(body.count || 0);
+        if (!bankId || !Number.isInteger(count) || count < 1 || count > 200) {
+          return json({ error: "bankId and a valid count are required" }, 400, cors);
+        }
+        const bank = await env.DB.prepare(`
+          SELECT id FROM question_banks
+          WHERE id = ? AND is_active = 1
+            AND (owner_id = ? OR visibility = 'shared' OR visibility = 'central')
+        `).bind(bankId, session.user_id).first();
+        if (!bank) return json({ error: "Question bank not found or inaccessible" }, 404, cors);
+        let sql = "SELECT * FROM questions WHERE bank_id = ? AND teacher_id = ?";
+        const binds = [bankId, session.user_id];
+        if (["easy", "medium", "hard"].includes(body.difficulty)) {
+          sql += " AND difficulty = ?";
+          binds.push(body.difficulty);
+        }
+        if (typeof body.type === "string" && body.type) {
+          sql += " AND type = ?";
+          binds.push(body.type);
+        }
+        const pool = await env.DB.prepare(sql).bind(...binds).all();
+        const candidates = pool.results || [];
+        if (candidates.length < count) return json({ error: "Not enough questions in the selected pool" }, 409, cors);
+        const selected = [...candidates];
+        for (let i = selected.length - 1; i > 0; i -= 1) {
+          const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);
+          [selected[i], selected[j]] = [selected[j], selected[i]];
+        }
+        const statements = [];
+        for (let index = 0; index < count; index += 1) {
+          const source = selected[index];
+          const questionId = randomId("exam-question-");
+          statements.push(env.DB.prepare(`
+            INSERT INTO questions (
+              id, teacher_id, code, activity_id, bank_id, prompt, type, points,
+              correct_answer, explanation, alternatives, source_references, media_url,
+              sort_order, allow_multiple, shuffle_options, difficulty, wrong_explanation,
+              time_limit_seconds, category, skill, question_data, partial_credit
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).bind(
+            questionId, session.user_id, `ITQ-${randomId("").slice(0, 16)}`, examId, bankId,
+            source.prompt, source.type, source.points, source.correct_answer, source.explanation,
+            source.alternatives, source.source_references, source.media_url, index,
+            source.allow_multiple, source.shuffle_options, source.difficulty, source.wrong_explanation,
+            source.time_limit_seconds, source.category, source.skill, source.question_data, source.partial_credit,
+          ));
+          const sourceOptions = await env.DB.prepare(
+            "SELECT text, is_correct, sort_order FROM question_options WHERE question_id = ? ORDER BY sort_order",
+          ).bind(source.id).all();
+          for (const option of sourceOptions.results || []) {
+            statements.push(env.DB.prepare(`
+              INSERT INTO question_options (id, question_id, text, is_correct, sort_order)
+              VALUES (?, ?, ?, ?, ?)
+            `).bind(randomId("option-"), questionId, option.text, option.is_correct, option.sort_order));
+          }
+        }
+        await env.DB.batch(statements);
+        return json({ ok: true, added: count }, 201, cors);
+      }
+
+      if (/^\/api\/exams\/[^/]+\/start$/.test(url.pathname) && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "student") return json({ error: "Student authentication required" }, 403, cors);
+        const examId = decodeURIComponent(url.pathname.split("/")[3] || "");
+        const now = new Date();
+        const exam = await env.DB.prepare(`
+          SELECT a.* FROM activities a
+          JOIN students s ON s.id = ? AND s.teacher_id = a.teacher_id
+          WHERE a.id = ? AND a.kind = 'exam'
+            AND (a.status = 'published' OR (a.status = 'scheduled' AND a.starts_at IS NOT NULL AND a.starts_at <= ?))
+            AND (
+              NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
+              OR EXISTS (
+                SELECT 1 FROM activity_classes ac
+                JOIN classes c ON c.id = ac.class_id AND c.active = 1
+                JOIN class_students cs ON cs.class_id = ac.class_id
+                WHERE ac.activity_id = a.id AND cs.student_id = s.id
+              )
+            )
+            AND (
+              NOT EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id)
+              OR EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id AND ast.student_id = s.id)
+            )
+        `).bind(session.user_id, examId, now.toISOString()).first();
+        if (!exam) return json({ error: "Exam not found or not available" }, 404, cors);
+        if (exam.starts_at && now.getTime() < Date.parse(exam.starts_at)) return json({ error: "Exam has not started" }, 409, cors);
+        if (exam.due_at && now.getTime() > Date.parse(exam.due_at) && !exam.allow_late) return json({ error: "Exam deadline has passed" }, 409, cors);
+
+        const activeAttempt = await env.DB.prepare(`
+          SELECT * FROM submissions
+          WHERE activity_id = ? AND student_id = ? AND status = 'draft'
+          ORDER BY updated_at DESC LIMIT 1
+        `).bind(examId, session.user_id).first();
+        if (activeAttempt) {
+          if (activeAttempt.expires_at && now.getTime() > Date.parse(activeAttempt.expires_at)) {
+            await env.DB.prepare(
+              "UPDATE submissions SET status = 'submitted', submitted_at = ?, ended_at = ?, updated_at = ? WHERE id = ?",
+            ).bind(activeAttempt.expires_at, activeAttempt.expires_at, now.toISOString(), activeAttempt.id).run();
+            await env.DB.prepare(
+              "INSERT INTO exam_attempt_events (id, exam_id, attempt_id, student_id, event_type, event_data, result) VALUES (?, ?, ?, ?, 'expired', '{}', 'auto_submitted')",
+            ).bind(randomId("exam-event-"), examId, activeAttempt.id, session.user_id).run();
+            return json({ error: "Active attempt expired", expired: true }, 410, cors);
+          }
+          return json({
+            ok: true,
+            restored: true,
+            attemptId: activeAttempt.id,
+            attemptNumber: activeAttempt.attempt_number,
+            startedAt: activeAttempt.started_at,
+            expiresAt: activeAttempt.expires_at,
+            remainingSeconds: activeAttempt.expires_at
+              ? Math.max(0, Math.ceil((Date.parse(activeAttempt.expires_at) - now.getTime()) / 1000))
+              : 0,
+          }, 200, cors);
+        }
+
+        const attemptCount = await env.DB.prepare(
+          "SELECT COUNT(*) AS count FROM submissions WHERE activity_id = ? AND student_id = ?",
+        ).bind(examId, session.user_id).first();
+        const attemptNumber = Number(attemptCount?.count || 0) + 1;
+        if (exam.max_attempts && attemptNumber > exam.max_attempts) return json({ error: "Maximum exam attempts reached" }, 409, cors);
+        const durationMinutes = Math.max(1, Math.min(1440, Number(exam.duration_minutes || 0) || 1));
+        const startedAt = now.toISOString();
+        const expiresAt = new Date(now.getTime() + durationMinutes * 60_000).toISOString();
+        const attemptId = randomId("exam-attempt-");
+
+        const questionRows = await env.DB.prepare(
+          "SELECT id, prompt, type, points, explanation, alternatives, source_references, media_url, sort_order FROM questions WHERE activity_id = ? ORDER BY sort_order",
+        ).bind(examId).all();
+        let questions = [...(questionRows.results || [])];
+        if (exam.randomize_questions) {
+          for (let i = questions.length - 1; i > 0; i -= 1) {
+            const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);
+            [questions[i], questions[j]] = [questions[j], questions[i]];
+          }
+        }
+
+        const statements = [env.DB.prepare(`
+          INSERT INTO submissions (id, activity_id, student_id, attempt_number, status, started_at, expires_at, submitted_at, ended_at, updated_at)
+          VALUES (?, ?, ?, ?, 'draft', ?, ?, NULL, NULL, ?)
+        `).bind(attemptId, examId, session.user_id, attemptNumber, startedAt, expiresAt, startedAt)];
+
+        for (let position = 0; position < questions.length; position += 1) {
+          const question = questions[position];
+          const snapshot = JSON.stringify({
+            prompt: question.prompt,
+            type: question.type,
+            points: question.points,
+            mediaUrl: question.media_url,
+            sortOrder: position,
+          });
+          statements.push(env.DB.prepare(`
+            INSERT INTO exam_attempt_questions (attempt_id, question_id, displayed_position, question_snapshot)
+            VALUES (?, ?, ?, ?)
+          `).bind(attemptId, question.id, position + 1, snapshot));
+          const options = await env.DB.prepare(
+            "SELECT id, text, sort_order FROM question_options WHERE question_id = ? ORDER BY sort_order",
+          ).bind(question.id).all();
+          let displayedOptions = [...(options.results || [])];
+          if (exam.randomize_options) {
+            for (let i = displayedOptions.length - 1; i > 0; i -= 1) {
+              const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);
+              [displayedOptions[i], displayedOptions[j]] = [displayedOptions[j], displayedOptions[i]];
+            }
+          }
+          for (let optionPosition = 0; optionPosition < displayedOptions.length; optionPosition += 1) {
+            const option = displayedOptions[optionPosition];
+            statements.push(env.DB.prepare(`
+              INSERT INTO exam_attempt_options (attempt_id, question_id, option_id, displayed_position)
+              VALUES (?, ?, ?, ?)
+            `).bind(attemptId, question.id, option.id, optionPosition + 1));
+          }
+        }
+        statements.push(env.DB.prepare(
+          "INSERT INTO exam_attempt_events (id, exam_id, attempt_id, student_id, event_type, event_data, result) VALUES (?, ?, ?, ?, 'started', '{}', 'processed')",
+        ).bind(randomId("exam-event-"), examId, attemptId, session.user_id));
+        await env.DB.batch(statements);
+        return json({
+          ok: true,
+          restored: false,
+          attemptId,
+          attemptNumber,
+          startedAt,
+          expiresAt,
+          remainingSeconds: durationMinutes * 60,
+        }, 201, cors);
+      }
+
+      if (/^\/api\/exams\/[^/]+\/attempts\/[^/]+\/questions$/.test(url.pathname) && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "student") return json({ error: "Student authentication required" }, 403, cors);
+        const parts = url.pathname.split("/");
+        const examId = decodeURIComponent(parts[3] || "");
+        const attemptId = decodeURIComponent(parts[5] || "");
+        const attempt = await env.DB.prepare(`
+          SELECT s.*, a.duration_minutes, a.randomize_questions, a.randomize_options,
+                 a.allow_navigation, a.allow_answer_change, a.show_progress,
+                 a.allow_early_submit
+          FROM submissions s
+          JOIN activities a ON a.id = s.activity_id
+          WHERE s.id = ? AND s.activity_id = ? AND s.student_id = ? AND s.status = 'draft'
+        `).bind(attemptId, examId, session.user_id).first();
+        if (!attempt) return json({ error: "Active exam attempt not found" }, 404, cors);
+        const now = Date.now();
+        if (attempt.expires_at && now > Date.parse(attempt.expires_at)) {
+          await env.DB.prepare(
+            "UPDATE submissions SET status = 'submitted', submitted_at = ?, ended_at = ?, updated_at = ? WHERE id = ?",
+          ).bind(attempt.expires_at, attempt.expires_at, new Date().toISOString(), attemptId).run();
+          return json({ error: "Exam attempt expired", expired: true }, 410, cors);
+        }
+        const snapshots = await env.DB.prepare(`
+          SELECT eaq.question_id, eaq.displayed_position, eaq.question_snapshot
+          FROM exam_attempt_questions eaq
+          WHERE eaq.attempt_id = ?
+          ORDER BY eaq.displayed_position
+        `).bind(attemptId).all();
+        const questions = [];
+        for (const row of snapshots.results || []) {
+          const snapshot = JSON.parse(row.question_snapshot);
+          const options = await env.DB.prepare(`
+            SELECT qo.id, qo.text, eao.displayed_position
+            FROM exam_attempt_options eao
+            JOIN question_options qo ON qo.id = eao.option_id
+            WHERE eao.attempt_id = ? AND eao.question_id = ?
+            ORDER BY eao.displayed_position
+          `).bind(attemptId, row.question_id).all();
+          questions.push({
+            id: row.question_id,
+            position: row.displayed_position,
+            prompt: snapshot.prompt,
+            type: snapshot.type,
+            points: snapshot.points,
+            mediaUrl: snapshot.mediaUrl,
+            options: options.results || [],
+          });
+        }
+        return json({
+          attemptId,
+          expiresAt: attempt.expires_at,
+          remainingSeconds: attempt.expires_at
+            ? Math.max(0, Math.ceil((Date.parse(attempt.expires_at) - now) / 1000))
+            : 0,
+          allowNavigation: Boolean(attempt.allow_navigation),
+          allowAnswerChange: Boolean(attempt.allow_answer_change),
+          showProgress: Boolean(attempt.show_progress),
+          allowEarlySubmit: Boolean(attempt.allow_early_submit),
+          questions,
+        }, 200, cors);
+      }
+
+      if (/^\/api\/exams\/attempts\/[^/]+\/events$/.test(url.pathname) && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "student") return json({ error: "Student authentication required" }, 403, cors);
+        const attemptId = decodeURIComponent(url.pathname.split("/")[4] || "");
+        const body = await readJson(request);
+        const allowed = new Set([
+          "restored", "answer_saved", "connection_lost", "connection_restored",
+          "submit_attempt", "submitted", "expired", "page_leave", "page_return", "unauthorized_access",
+        ]);
+        const eventType = allowed.has(String(body.eventType || "")) ? String(body.eventType) : "monitoring";
+        const attempt = await env.DB.prepare(`
+          SELECT s.activity_id, s.student_id
+          FROM submissions s WHERE s.id = ? AND s.student_id = ?
+        `).bind(attemptId, session.user_id).first();
+        if (!attempt) return json({ error: "Attempt not found" }, 404, cors);
+        let eventData = {};
+        if (body.metadata && typeof body.metadata === "object") {
+          for (const [key, value] of Object.entries(body.metadata).slice(0, 10)) {
+            if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+              eventData[key] = typeof value === "string" ? value.slice(0, 300) : value;
+            }
+          }
+        }
+        await env.DB.prepare(`
+          INSERT INTO exam_attempt_events (id, exam_id, attempt_id, student_id, event_type, event_data, result)
+          VALUES (?, ?, ?, ?, ?, ?, 'processed')
+        `).bind(randomId("exam-event-"), attempt.activity_id, attemptId, session.user_id, eventType, JSON.stringify(eventData)).run();
+        return json({ ok: true }, 201, cors);
       }
 
       if (url.pathname === "/api/submissions" && request.method === "POST") {
@@ -3248,7 +3896,7 @@ export default {
         }
         if (clientSubmissionId) {
           const existingSubmission = await env.DB.prepare(`
-            SELECT s.id, s.attempt_number, s.status, g.score, g.max_score, a.show_grades
+            SELECT s.id, s.attempt_number, s.status, g.score, g.max_score, g.approved_at, a.show_grades
             FROM submissions s
             JOIN activities a ON a.id = s.activity_id
             LEFT JOIN grades g ON g.submission_id = s.id
@@ -3263,12 +3911,13 @@ export default {
               attemptNumber: existingSubmission.attempt_number,
               status: existingSubmission.status,
               autoGraded: existingSubmission.status === "graded",
-              score: existingSubmission.status === "graded" && existingSubmission.show_grades ? existingSubmission.score : null,
+              score: existingSubmission.status === "graded" && existingSubmission.show_grades && existingSubmission.approved_at ? existingSubmission.score : null,
             }, 200, cors);
           }
         }
         const activity = await env.DB.prepare(`
-          SELECT a.id, a.teacher_id, a.max_attempts, a.starts_at, a.due_at, a.allow_late, a.show_grades FROM activities a
+          SELECT a.id, a.teacher_id, a.max_attempts, a.starts_at, a.due_at, a.allow_late, a.show_grades,
+                 a.require_approval, a.allow_resubmission FROM activities a
           JOIN students s ON s.id = ? AND s.teacher_id = a.teacher_id
           WHERE a.id = ? AND (
               a.status = 'published'
@@ -3283,6 +3932,10 @@ export default {
                 WHERE ac.activity_id = a.id AND cs.student_id = s.id
               )
             )
+            AND (
+              NOT EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id)
+              OR EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id AND ast.student_id = s.id)
+            )
         `).bind(session.user_id, activityId, new Date().toISOString()).first();
         if (!activity) return json({ error: "Activity not found" }, 404, cors);
         const now = Date.now();
@@ -3293,10 +3946,14 @@ export default {
           return json({ error: "The submission deadline has passed" }, 409, cors);
         }
         const existingDraft = await env.DB.prepare(`
-          SELECT id, attempt_number FROM submissions
+          SELECT id, attempt_number, expires_at FROM submissions
           WHERE activity_id = ? AND student_id = ? AND status = 'draft'
           ORDER BY updated_at DESC LIMIT 1
         `).bind(activityId, session.user_id).first();
+        const examTimeoutAt = existingDraft?.expires_at
+          && Date.parse(existingDraft.expires_at) < Date.now()
+          ? existingDraft.expires_at
+          : null;
         const attempt = existingDraft ? null : await env.DB.prepare(
           "SELECT COUNT(*) AS count FROM submissions WHERE activity_id = ? AND student_id = ?",
         ).bind(activityId, session.user_id).first();
@@ -3310,7 +3967,7 @@ export default {
           return json({ error: "answers must be an array of valid answers" }, 400, cors);
         }
         const questionResult = await env.DB.prepare(
-          "SELECT id, type, points, correct_answer, alternatives FROM questions WHERE activity_id = ? ORDER BY sort_order",
+          "SELECT id, type, points, correct_answer, alternatives, allow_multiple FROM questions WHERE activity_id = ? ORDER BY sort_order",
         ).bind(activityId).all();
         const questions = questionResult.results || [];
         const questionsById = new Map(questions.map((question) => [question.id, question]));
@@ -3345,34 +4002,47 @@ export default {
             `).bind(mediaId, session.teacher_id, submissionPrefix.length, submissionPrefix).first();
             if (!ownedMedia) return json({ error: "Answer file not found" }, 404, cors);
           }
-          submittedByQuestion.set(answer.questionId, { selectedOptionId, text, answerJson, mediaId });
+          const optionIds = Array.isArray(answer.optionIds)
+            ? answer.optionIds.filter((optionId) => typeof optionId === "string" && optionsById.get(optionId)?.question_id === answer.questionId)
+            : [];
+          const storedAnswerJson = answerJson || (optionIds.length ? JSON.stringify(optionIds) : null);
+          submittedByQuestion.set(answer.questionId, { selectedOptionId, optionIds, text, answerJson: storedAnswerJson, mediaId });
         }
         const objectiveTypes = ["multiple_choice", "true_false", "short_answer", "fill_blank", "translation", "matching", "ordering"];
         const objectiveOnly = questions.length > 0
           && questions.every((question) => objectiveTypes.includes(question.type));
         let score = 0;
         const timestamp = new Date().toISOString();
+        const effectiveExamTimestamp = examTimeoutAt || timestamp;
         const statements = existingDraft
           ? [
               env.DB.prepare("DELETE FROM answers WHERE submission_id = ?").bind(submissionId),
               env.DB.prepare(`
                 UPDATE submissions SET status = ?, submitted_at = ?, ended_at = ?, updated_at = ?, client_submission_id = COALESCE(client_submission_id, ?)
                 WHERE id = ? AND student_id = ? AND status = 'draft'
-              `).bind(objectiveOnly ? "graded" : "submitted", timestamp, timestamp, timestamp, clientSubmissionId || null, submissionId, session.user_id),
+              `              ).bind(objectiveOnly && !activity.require_approval ? "graded" : "submitted", effectiveExamTimestamp, effectiveExamTimestamp, timestamp, clientSubmissionId || null, submissionId, session.user_id),
             ]
           : [env.DB.prepare(`
               INSERT INTO submissions (id, activity_id, student_id, attempt_number, status, started_at, submitted_at, ended_at, updated_at, client_submission_id)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `).bind(
               submissionId, activityId, session.user_id, attemptNumber,
-              objectiveOnly ? "graded" : "submitted", timestamp, timestamp, timestamp, timestamp, clientSubmissionId || null,
+              objectiveOnly && !activity.require_approval ? "graded" : "submitted", timestamp, effectiveExamTimestamp, effectiveExamTimestamp, timestamp, clientSubmissionId || null,
             )];
         for (const question of questions) {
           const answer = submittedByQuestion.get(question.id);
           let correct = null;
           let pointsAwarded = null;
           if (["multiple_choice", "true_false"].includes(question.type)) {
-            correct = Boolean(answer?.selectedOptionId && optionsById.get(answer.selectedOptionId)?.is_correct);
+            const selectedIds = question.allow_multiple
+              ? [...new Set(answer?.optionIds || [])]
+              : (answer?.selectedOptionId ? [answer.selectedOptionId] : []);
+            const correctIds = [...optionsById.entries()]
+              .filter(([id, option]) => option.question_id === question.id && option.is_correct)
+              .map(([id]) => id);
+            correct = selectedIds.length > 0
+              && selectedIds.length === correctIds.length
+              && selectedIds.every((id) => correctIds.includes(id));
             pointsAwarded = correct ? question.points : 0;
             score += pointsAwarded;
           }
@@ -3430,13 +4100,22 @@ export default {
         if (objectiveOnly) {
           const maxScore = questions.reduce((total, question) => total + question.points, 0);
           statements.push(env.DB.prepare(`
-            INSERT INTO grades (id, submission_id, teacher_id, score, max_score, graded_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-          `).bind(randomId("grade-"), submissionId, activity.teacher_id, score, maxScore, timestamp, timestamp));
-          statements.push(env.DB.prepare("UPDATE submissions SET status = 'graded' WHERE id = ?").bind(submissionId));
+            INSERT INTO grades (id, submission_id, teacher_id, score, max_score, graded_at, updated_at, approved_at, approved_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).bind(
+            randomId("grade-"), submissionId, activity.teacher_id, score, maxScore, timestamp, timestamp,
+            activity.require_approval ? null : timestamp,
+            activity.require_approval ? null : activity.teacher_id,
+          ));
+          statements.push(env.DB.prepare("UPDATE submissions SET status = ? WHERE id = ?")
+            .bind(activity.require_approval ? "submitted" : "graded", submissionId));
           statements.push(env.DB.prepare(
             "INSERT INTO notifications (id, recipient_role, recipient_id, text) VALUES (?, 'student', ?, ?)",
-          ).bind(randomId("notice-"), session.user_id, "تم تصحيح الاختبار تلقائيًا."));
+          ).bind(
+            randomId("notice-"),
+            session.user_id,
+            activity.require_approval ? "تم تصحيح الإجابات وينتظر المعلم اعتماد النتيجة." : "تم تصحيح الاختبار تلقائيًا واعتماد النتيجة.",
+          ));
         }
         statements.push(env.DB.prepare(
           "INSERT INTO notifications (id, recipient_role, recipient_id, text) SELECT ?, 'teacher', teacher_id, ? FROM activities WHERE id = ?",
@@ -3729,28 +4408,63 @@ export default {
           return json({ error: "Valid submissionId, score and maxScore are required" }, 400, cors);
         }
         const submission = await env.DB.prepare(`
-          SELECT s.id, s.student_id FROM submissions s
+          SELECT s.id, s.student_id, a.require_approval FROM submissions s
           JOIN activities a ON a.id = s.activity_id
           WHERE s.id = ? AND a.teacher_id = ? AND s.status != 'draft'
         `).bind(submissionId, session.user_id).first();
         if (!submission) return json({ error: "Submission not found" }, 404, cors);
         const gradedAt = new Date().toISOString();
         await env.DB.prepare(`
-          INSERT INTO grades (id, submission_id, teacher_id, score, max_score, graded_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO grades (id, submission_id, teacher_id, score, max_score, graded_at, updated_at, approved_at, approved_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(submission_id) DO UPDATE SET
             teacher_id = excluded.teacher_id,
             score = excluded.score,
             max_score = excluded.max_score,
             graded_at = excluded.graded_at,
-            updated_at = excluded.updated_at
-        `).bind(randomId("grade-"), submissionId, session.user_id, score, maxScore, gradedAt, gradedAt).run();
-        await env.DB.prepare("UPDATE submissions SET status = 'graded', updated_at = ? WHERE id = ?")
-          .bind(new Date().toISOString(), submissionId).run();
+            updated_at = excluded.updated_at,
+            approved_at = excluded.approved_at,
+            approved_by = excluded.approved_by
+        `).bind(
+          randomId("grade-"), submissionId, session.user_id, score, maxScore, gradedAt, gradedAt,
+          submission.require_approval ? null : gradedAt,
+          submission.require_approval ? null : session.user_id,
+        ).run();
+        await env.DB.prepare("UPDATE submissions SET status = ?, updated_at = ? WHERE id = ?")
+          .bind(submission.require_approval ? "submitted" : "graded", new Date().toISOString(), submissionId).run();
         await env.DB.prepare(
           "INSERT INTO notifications (id, recipient_role, recipient_id, text) VALUES (?, 'student', ?, ?)",
-        ).bind(randomId("notice-"), submission.student_id, "تم اعتماد درجة لتسليمك.").run();
+        ).bind(
+          randomId("notice-"),
+          submission.student_id,
+          submission.require_approval ? "تم تصحيح تسليمك وينتظر اعتماد النتيجة." : "تم اعتماد درجة لتسليمك.",
+        ).run();
         return json({ ok: true }, 200, cors);
+      }
+
+      if (/^\/api\/submissions\/[^/]+\/approve$/.test(url.pathname) && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const submissionId = decodeURIComponent(url.pathname.split("/")[3] || "");
+        const submission = await env.DB.prepare(`
+          SELECT s.id, s.student_id, g.id AS grade_id
+          FROM submissions s
+          JOIN activities a ON a.id = s.activity_id
+          LEFT JOIN grades g ON g.submission_id = s.id
+          WHERE s.id = ? AND a.teacher_id = ? AND s.status != 'draft'
+        `).bind(submissionId, session.user_id).first();
+        if (!submission || !submission.grade_id) return json({ error: "Submission or grade not found" }, 404, cors);
+        const approvedAt = new Date().toISOString();
+        await env.DB.batch([
+          env.DB.prepare("UPDATE grades SET approved_at = ?, approved_by = ?, updated_at = ? WHERE submission_id = ?")
+            .bind(approvedAt, session.user_id, approvedAt, submissionId),
+          env.DB.prepare("UPDATE submissions SET status = 'graded', updated_at = ? WHERE id = ?")
+            .bind(approvedAt, submissionId),
+          env.DB.prepare(
+            "INSERT INTO notifications (id, recipient_role, recipient_id, text) VALUES (?, 'student', ?, ?)",
+          ).bind(randomId("notice-"), submission.student_id, "اعتمد المعلم نتيجة تسليمك."),
+        ]);
+        return json({ ok: true, approvedAt }, 200, cors);
       }
 
       if (url.pathname === "/api/grades/export.csv" && request.method === "GET") {
