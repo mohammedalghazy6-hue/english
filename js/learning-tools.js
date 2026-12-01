@@ -88,6 +88,7 @@ function renderQuestionBankPage() {
     </article>`;
   }).join("");
   return `${demoNote()}${pageHeading("بنك الأسئلة", "أنشئ أسئلة مصنفة واربطها بالدرس أو بمحتوى محدد. لكل سؤال رمز فريد لإضافته إلى الدروس.", `<button class="button" data-action="new-question">＋ سؤال جديد</button>`)}
+    <section class="panel" id="cloud-question-bank-stats"><div class="empty-state">جار تحميل إحصاءات البنك السحابي…</div></section>
     <section class="question-bank-tools">
       <label class="field"><span>البحث في البنك</span><input type="search" data-question-search placeholder="ابحث بالرمز أو السؤال أو الدرس"></label>
       <label class="field"><span>التصنيف</span><select data-question-category><option value="">كل التصنيفات</option>${categories.map((category) => `<option value="${escapeHTML(category)}">${escapeHTML(category)}</option>`).join("")}</select></label>

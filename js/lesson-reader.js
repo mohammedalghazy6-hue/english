@@ -1106,12 +1106,13 @@ function renderLessonEditor(lesson) {
       : `<div class="lesson-page-editor">
         ${renderEditorPageSettings(page)}
         ${page.pageType === "image" ? `<div class="editor-page-type-tools"><strong>محتوى صورة</strong><p class="help-text">أضف صورة أو أكثر ثم أدرجها داخل مساحة الصفحة.</p></div>` : ""}
-        ${page.pageType === "html" ? `<label class="field"><span>محتوى HTML</span><small>اكتب المحتوى في مساحة التحرير أدناه. يدعم المحرر تنسيق النص والجداول والصور.</small></label>` : ""}
+        ${page.pageType === "html" ? `<label class="field"><span>محتوى HTML</span><input type="file" accept=".html,.htm,text/html" data-editor-html-import><small>استورد ملف HTML حتى 1 ميغابايت، أو اكتب المحتوى في مساحة التحرير أدناه.</small></label>` : ""}
         ${["multiple-choice", "true-false", "written", "matching", "flashcards"].includes(page.pageType) ? `<div class="editor-page-type-tools"><strong>${LESSON_PAGE_TYPES.find(([type]) => type === page.pageType)?.[1]}</strong><span>تُحفظ عناصر الصفحة وتُعرض كتفاعل للطالب.</span></div>` : ""}
         ${page.pageType === "audio" ? renderLessonAudioEditor(page) : ""}
         <section class="editor-format-section" aria-label="تنسيق المحتوى">
           <div class="editor-format-heading"><h3>تنسيق المحتوى</h3><span>حدد نصًا أو صورة أو خلية لتطبيق الأدوات</span></div>
           <div class="editor-toolbar">
+            <button type="button" class="button small secondary" data-action="open-ai-assistant">مساعد الذكاء الاصطناعي</button>
             <button type="button" class="button small secondary" data-action="editor-command" data-command="bold" aria-label="عريض"><strong>ع</strong></button>
             <button type="button" class="button small secondary" data-action="editor-command" data-command="italic" aria-label="مائل"><em>م</em></button>
             <button type="button" class="button small secondary" data-action="editor-command" data-command="underline" aria-label="تحته خط"><u>خ</u></button>

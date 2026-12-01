@@ -5,7 +5,7 @@ let lessonEditorHistory = [];
 let lessonEditorFuture = [];
 
 function snapshotLessonEditorPages() {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   return lesson ? JSON.stringify(ensureLessonPages(lesson)) : "";
 }
 
@@ -43,7 +43,7 @@ function restoreEditorSelection() {
 }
 
 function editorPage() {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   const pageId = $(".lesson-editor-content")?.dataset.pageId
     || $("[data-editor-youtube-url]")?.dataset.pageId
     || $("[data-editor-page-title]")?.dataset.pageId;
@@ -71,7 +71,7 @@ function persistRichEditor() {
   delete page.text;
   const saved = save();
   const status = $(".editor-save-state");
-  if (status) status.textContent = saved ? "تم الحفظ محليًا." : "تعذر الحفظ محليًا.";
+  if (status) status.textContent = lessonSaveStatusText(saved);
   return saved;
 }
 
@@ -152,6 +152,80 @@ function insertEditorNode(node) {
   rememberEditorSelection();
   persistRichEditor();
   return node;
+}
+
+function openAiAssistantModal() {
+  if (state.role !== "teacher" || readerMode !== "edit") return;
+  const editor = $(".lesson-editor-content");
+  const selected = window.getSelection()?.toString().trim();
+  const sourceText = selected || (editor ? new DOMParser().parseFromString(editor.innerHTML, "text/html").body.textContent : "").trim();
+  openModal("مساعد الذكاء الاصطناعي", `<form>
+    <div class="form-grid">
+      <label class="field"><span>نوع المساعدة</span><select name="action">
+        <option value="lesson_title">اقتراح عنوان درس</option>
+        <option value="lesson_description">كتابة وصف للدرس</option>
+        <option value="objectives">اقتراح أهداف تعليمية</option>
+        <option value="summary">تلخيص المحتوى</option>
+        <option value="simplify">تبسيط المحتوى</option>
+        <option value="rewrite">إعادة صياغة</option>
+        <option value="questions">إنشاء أسئلة ومراجعتها</option>
+        <option value="activities">اقتراح أنشطة تعليمية</option>
+        <option value="examples">اقتراح أمثلة وتطبيقات</option>
+        <option value="illustrations">اقتراح وصف رسائل توضيحية</option>
+        <option value="outline">إنشاء مخطط للدرس</option>
+        <option value="student_summary">ملخص للطلاب</option>
+        <option value="flashcards">إنشاء بطاقات تعليمية</option>
+        <option value="review_questions">إنشاء أسئلة مراجعة</option>
+        <option value="proofreading">تدقيق اللغة والإملاء</option>
+      </select></label>
+      <label class="field full"><span>المحتوى أو التعليمات</span><textarea name="input" maxlength="30000" rows="8" required>${escapeHTML(sourceText)}</textarea></label>
+      <label class="field full"><span>النتيجة</span><textarea name="output" maxlength="30000" rows="10" readonly placeholder="ستظهر النتيجة هنا بعد التشغيل"></textarea></label>
+    </div>
+    <div class="form-actions">
+      <button type="button" class="button" data-action="run-ai-assistant">توليد بالذكاء الاصطناعي</button>
+      <button type="button" class="button secondary" data-action="insert-ai-result" disabled>إدراج في الصفحة</button>
+      <button type="button" class="button ghost" data-action="close-modal">إغلاق</button>
+    </div>
+  </form>`);
+}
+
+async function runAiAssistant(target) {
+  const form = target.closest("form");
+  const input = $("textarea[name='input']", form)?.value.trim();
+  const action = $("select[name='action']", form)?.value;
+  const output = $("textarea[name='output']", form);
+  if (!input) {
+    notify("أدخل المحتوى أو التعليمات.");
+    return;
+  }
+  target.disabled = true;
+  target.textContent = "جار التوليد…";
+  try {
+    const result = await cloudflareAiGenerate(action, input);
+    if (output) output.value = result.text || "";
+    const insert = $('[data-action="insert-ai-result"]', form);
+    if (insert) insert.disabled = !result.text;
+  } catch (error) {
+    notify(error.message || "تعذر تشغيل الذكاء الاصطناعي.");
+  } finally {
+    target.disabled = false;
+    target.textContent = "توليد بالذكاء الاصطناعي";
+  }
+}
+
+function insertAiAssistantResult(target) {
+  const form = target.closest("form");
+  const output = $("textarea[name='output']", form)?.value.trim();
+  if (!output) {
+    notify("ولّد النتيجة أولًا.");
+    return;
+  }
+  const paragraphs = output.split(/\n{2,}/).map((block) =>
+    `<p>${escapeHTML(block).replace(/\n/g, "<br>")}</p>`
+  ).join("");
+  insertEditorHtml(paragraphs);
+  closeModal();
+  notify("تم إدراج ناتج الذكاء الاصطناعي.");
 }
 
 function insertEditorSymbol(symbol) {

@@ -196,12 +196,12 @@ function renderLessonImageManager(lesson) {
     </div>
     <p class="help-text">يمكن إضافة صور كبيرة؛ ستُضغط تلقائيًا بصيغة WebP لتناسب الحفظ المحلي. لا يُحوّل GIF إلى صورة ثابتة حفاظًا على الحركة، لذا استخدم ملفًا أصغر من 700 كيلوبايت أو صيغة أخرى. الصور المضمّنة في نص الصفحة يمكن استبدالها أو حذفها هنا، ويُرتّب محرر الصفحة صور الوسائط بأزرار الأعلى والأسفل.</p>
     <div class="lesson-asset-list">${rows || `<p class="empty-state">لا توجد صور في هذا الدرس. أضف صورة أو أدرجها من محرر الصفحة.</p>`}</div>
-    <p class="editor-save-state lesson-image-manager-status" aria-live="polite">تُحفظ تغييرات الصور محليًا.</p>
+    <p class="editor-save-state lesson-image-manager-status" aria-live="polite">${lessonSaveStatusText(true)}</p>
   </div>`;
 }
 
 function renderLessonImageManagerModal() {
-  const lesson = state.lessons.find((item) => item.id === lessonImageManagerLessonId);
+  const lesson = getLessonById(lessonImageManagerLessonId);
   if (!lesson) {
     closeModal();
     notify("تعذر العثور على الدرس.");
@@ -213,7 +213,7 @@ function renderLessonImageManagerModal() {
 
 function openLessonImageManager(lessonId) {
   if (state.role !== "teacher") return;
-  if (!state.lessons.some((item) => item.id === lessonId)) {
+  if (!getLessonById(lessonId)) {
     notify("تعذر العثور على الدرس.");
     return;
   }
@@ -232,8 +232,7 @@ function findLessonImageAsset(lesson, data) {
 }
 
 function mutateLessonImageData(lesson, mutation) {
-  const index = state.lessons.findIndex((item) => item.id === lesson.id);
-  if (index < 0) return false;
+  if (!getLessonById(lesson.id)) return false;
   let snapshot;
   try {
     snapshot = JSON.parse(JSON.stringify(lesson));
@@ -244,7 +243,7 @@ function mutateLessonImageData(lesson, mutation) {
   }
   if (!mutation()) return false;
   if (save()) return true;
-  state.lessons[index] = snapshot;
+  Object.assign(lesson, snapshot);
   return false;
 }
 
@@ -300,7 +299,7 @@ function deleteLessonImageAsset(lesson, data) {
 }
 
 function updateLessonImageAlt(input) {
-  const lesson = state.lessons.find((item) => item.id === lessonImageManagerLessonId);
+  const lesson = getLessonById(lessonImageManagerLessonId);
   if (!lesson) return;
   const source = findLessonImageAsset(lesson, input.dataset)?.source;
   if (!source) return;
@@ -314,7 +313,7 @@ function updateLessonImageAlt(input) {
 }
 
 function moveLessonManagedImage(pageId, mediaIndex, direction) {
-  const lesson = state.lessons.find((item) => item.id === lessonImageManagerLessonId);
+  const lesson = getLessonById(lessonImageManagerLessonId);
   const page = lesson && getLessonPages(lesson).find((item) => item.id === pageId);
   const nextIndex = mediaIndex + direction;
   if (!page || mediaIndex < 0 || nextIndex < 0 || nextIndex >= page.media.length) return;
@@ -394,7 +393,7 @@ async function addLessonManagedImage(file, pageId) {
   if (!file) return;
   try {
     const source = await prepareLessonImage(file);
-    const lesson = state.lessons.find((item) => item.id === lessonImageManagerLessonId);
+    const lesson = getLessonById(lessonImageManagerLessonId);
     const page = lesson && getLessonPages(lesson).find((item) => item.id === pageId);
     if (!page || !isLessonImageDataUrl(source)) throw new Error("تعذر إضافة الصورة إلى الصفحة المحددة.");
     if (!mutateLessonImageData(lesson, () => {
@@ -414,7 +413,7 @@ async function replaceLessonManagedImage(file, data) {
   if (!file) return;
   try {
     const source = await prepareLessonImage(file);
-    const lesson = state.lessons.find((item) => item.id === lessonImageManagerLessonId);
+    const lesson = getLessonById(lessonImageManagerLessonId);
     if (!lesson) throw new Error("تعذر استبدال الصورة.");
     if (!mutateLessonImageData(lesson, () => setLessonImageAsset(lesson, data, source, file.name.slice(0, 160)))) throw new Error("تعذر استبدال الصورة وحفظها.");
     renderLessonImageManagerModal();
@@ -425,7 +424,7 @@ async function replaceLessonManagedImage(file, data) {
 }
 
 async function compressLessonManagedImage(data) {
-  const lesson = state.lessons.find((item) => item.id === lessonImageManagerLessonId);
+  const lesson = getLessonById(lessonImageManagerLessonId);
   const asset = lesson && findLessonImageAsset(lesson, data);
   if (!lesson || !asset) return;
   try {
@@ -443,7 +442,7 @@ async function compressLessonManagedImage(data) {
 }
 
 function deleteLessonManagedImage(data) {
-  const lesson = state.lessons.find((item) => item.id === lessonImageManagerLessonId);
+  const lesson = getLessonById(lessonImageManagerLessonId);
   const asset = lesson && findLessonImageAsset(lesson, data);
   if (!lesson || !asset || !window.confirm(`حذف «${asset.title}» من ${asset.location}؟`)) return;
   if (!mutateLessonImageData(lesson, () => deleteLessonImageAsset(lesson, data))) return;

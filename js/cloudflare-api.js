@@ -353,6 +353,44 @@ async function cloudflareCreateQuestion(question) {
   return itqanApi("/api/questions", { method: "POST", body: JSON.stringify(question) });
 }
 
+async function cloudflareQuestionBankStats() {
+  return itqanApi("/api/question-banks/stats", { method: "GET" });
+}
+
+async function cloudflareQuestions(filters = {}) {
+  const params = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== "") params.set(key, String(value));
+  });
+  const suffix = params.size ? `?${params.toString()}` : "";
+  return itqanApi(`/api/questions${suffix}`, { method: "GET" });
+}
+
+async function cloudflareUpdateQuestion(id, changes) {
+  return itqanApi(`/api/questions/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(changes),
+  });
+}
+
+async function cloudflareArchiveQuestion(id) {
+  return itqanApi(`/api/questions/${encodeURIComponent(id)}`, { method: "DELETE", body: "{}" });
+}
+
+async function cloudflareRecordQuestionUsage(bankId, questionId, targetType, targetId) {
+  return itqanApi(`/api/question-banks/${encodeURIComponent(bankId)}/usage`, {
+    method: "POST",
+    body: JSON.stringify({ questionId, targetType, targetId }),
+  });
+}
+
+async function cloudflareAiGenerate(action, input) {
+  return itqanApi("/api/ai/generate", {
+    method: "POST",
+    body: JSON.stringify({ action, input }),
+  });
+}
+
 async function cloudflareWritingQuestions() {
   return itqanApi("/api/writing-questions", { method: "GET" });
 }

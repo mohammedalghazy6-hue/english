@@ -250,6 +250,39 @@ function normalizeLessonBlocks(value) {
   return { blocks };
 }
 
+function normalizeLessonPages(value, summary = {}, book = {}) {
+  if (value === undefined) return { contentJson: null };
+  if (!Array.isArray(value) || value.length > 100) {
+    return { error: "pages must be an array with no more than 100 entries" };
+  }
+  const allowedPageTypes = new Set([
+    "text", "youtube", "image", "html", "multiple-choice", "true-false", "written", "matching", "flashcards", "audio",
+  ]);
+  for (const page of value) {
+    if (!page || typeof page !== "object" || Array.isArray(page)) return { error: "Each lesson page must be an object" };
+    if (page.id !== undefined && (typeof page.id !== "string" || page.id.length > 160)) {
+      return { error: "Lesson page id is invalid" };
+    }
+    if (page.title !== undefined && (typeof page.title !== "string" || page.title.length > 200)) {
+      return { error: "Lesson page title is too long" };
+    }
+    if (page.pageType !== undefined && !allowedPageTypes.has(page.pageType)) {
+      return { error: "Unsupported lesson page type" };
+    }
+    if (page.html !== undefined && typeof page.html !== "string") return { error: "Lesson page HTML must be text" };
+    if (page.text !== undefined && typeof page.text !== "string") return { error: "Lesson page text must be text" };
+  }
+  const contentJson = JSON.stringify({
+    pages: value,
+    summary: summary && typeof summary === "object" && !Array.isArray(summary) ? summary : {},
+    book: book && typeof book === "object" && !Array.isArray(book) ? book : {},
+  });
+  if (new TextEncoder().encode(contentJson).byteLength > 10 * 1024 * 1024) {
+    return { error: "Lesson pages are too large to save (10 MB limit)" };
+  }
+  return { contentJson };
+}
+
 function normalizeExternalLessonResources(value) {
   if (value === undefined) return { resources: null };
   if (!Array.isArray(value) || value.length > 50) {
@@ -336,6 +369,18 @@ function getSessionToken(request) {
   return match ? decodeURIComponent(match[1]) : "";
 }
 
+function getStudentRememberToken(request, studentId) {
+  if (!/^[A-Za-z0-9_-]{1,160}$/.test(studentId)) return "";
+  const cookie = request.headers.get("Cookie") || "";
+  const match = cookie.match(new RegExp(`(?:^|;\\s*)itqan_student_${studentId}=([^;]+)`));
+  if (!match) return "";
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return "";
+  }
+}
+
 async function getSession(env, request) {
   const token = getSessionToken(request);
   if (!token) return null;
@@ -405,11 +450,22 @@ function sessionCookie(token, maxAge, secure = true) {
   return `itqan_session=${encodeURIComponent(token)}; HttpOnly;${securePart} SameSite=None; Path=/; Max-Age=${maxAge}`;
 }
 
-async function createSession(env, role, userId) {
+function studentRememberCookie(studentId, token, maxAge, secure = true) {
+  const securePart = secure ? " Secure;" : "";
+  return `itqan_student_${studentId}=${encodeURIComponent(token)}; HttpOnly;${securePart} SameSite=None; Path=/api/auth/student/account; Max-Age=${maxAge}`;
+}
+
+function jsonWithCookies(body, status, headers, cookies) {
+  const response = json(body, status, headers);
+  cookies.forEach((cookie) => response.headers.append("Set-Cookie", cookie));
+  return response;
+}
+
+async function createSession(env, role, userId, maxAge = 12 * 60 * 60) {
   const token = bytesToBase64(crypto.getRandomValues(new Uint8Array(32)))
     .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
   const hash = await sha256(token);
-  const expires = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
+  const expires = new Date(Date.now() + maxAge * 1000).toISOString();
   const id = randomId(`${role}-session-`);
   if (role === "teacher") {
     await env.DB.prepare(
@@ -420,7 +476,7 @@ async function createSession(env, role, userId) {
       "INSERT INTO student_sessions (id, student_id, session_hash, expires_at) VALUES (?, ?, ?, ?)",
     ).bind(id, userId, hash, expires).run();
   }
-  return { token, expires, maxAge: 43200 };
+  return { token, expires, maxAge };
 }
 
 async function handleOptions(request) {
@@ -449,6 +505,8 @@ export default {
       "/api/auth/bootstrap-teacher",
       "/api/auth/teacher/login",
       "/api/auth/student/login",
+      "/api/auth/student/account/restore",
+      "/api/auth/student/account/forget",
     ];
     if (url.pathname.startsWith("/api/")
       && url.pathname !== "/api/health"
@@ -496,7 +554,7 @@ export default {
         };
         const model = String(body.model || "gemini-2.5-flash").trim().slice(0, 80);
         const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+          `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model)}:generateContent`,
           {
             method: "POST",
             headers: {
@@ -599,10 +657,61 @@ export default {
         await recordLoginAttempt(env, name, "student", Boolean(student), request);
         if (!student) return json({ error: "Invalid login" }, 401, cors);
         const session = await createSession(env, "student", student.id);
-        return json({ ok: true, user: { id: student.id, role: "student", name: student.name, stage: student.stage || "", level: student.level || "" } }, 200, {
-          ...cors,
-          "Set-Cookie": sessionCookie(session.token, session.maxAge, new URL(request.url).protocol === "https:"),
-        });
+        const secure = new URL(request.url).protocol === "https:";
+        const cookies = [sessionCookie(session.token, session.maxAge, secure)];
+        if (body.remember === true) {
+          const rememberedSession = await createSession(env, "student", student.id, 30 * 24 * 60 * 60);
+          cookies.push(studentRememberCookie(student.id, rememberedSession.token, rememberedSession.maxAge, secure));
+        }
+        return jsonWithCookies({
+          ok: true,
+          user: { id: student.id, role: "student", name: student.name, stage: student.stage || "", level: student.level || "" },
+        }, 200, cors, cookies);
+      }
+
+      if (url.pathname === "/api/auth/student/account/restore" && request.method === "POST") {
+        const body = await readJson(request);
+        const studentId = String(body.studentId || "");
+        if (!/^[A-Za-z0-9_-]{1,160}$/.test(studentId)) return json({ error: "Valid student account is required" }, 400, cors);
+        const token = getStudentRememberToken(request, studentId);
+        const secure = new URL(request.url).protocol === "https:";
+        const clearCookie = studentRememberCookie(studentId, "", 0, secure);
+        if (!token) return jsonWithCookies({ error: "Saved student account is no longer available" }, 401, cors, [clearCookie]);
+        const remembered = await env.DB.prepare(`
+          SELECT ss.id AS session_id, s.id, s.name, s.stage, s.level
+          FROM student_sessions ss
+          JOIN students s ON s.id = ss.student_id
+          WHERE ss.student_id = ? AND ss.session_hash = ?
+            AND ss.revoked_at IS NULL AND ss.expires_at > ? AND s.active = 1
+        `).bind(studentId, await sha256(token), new Date().toISOString()).first();
+        if (!remembered) return jsonWithCookies({ error: "Saved student account is no longer available" }, 401, cors, [clearCookie]);
+
+        const session = await createSession(env, "student", studentId);
+        const rememberedSession = await createSession(env, "student", studentId, 30 * 24 * 60 * 60);
+        await env.DB.prepare("UPDATE student_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
+          .bind(new Date().toISOString(), remembered.session_id).run();
+        return jsonWithCookies({
+          ok: true,
+          user: { id: remembered.id, role: "student", name: remembered.name, stage: remembered.stage || "", level: remembered.level || "" },
+        }, 200, cors, [
+          sessionCookie(session.token, session.maxAge, secure),
+          studentRememberCookie(studentId, rememberedSession.token, rememberedSession.maxAge, secure),
+        ]);
+      }
+
+      if (url.pathname === "/api/auth/student/account/forget" && request.method === "POST") {
+        const body = await readJson(request);
+        const studentId = String(body.studentId || "");
+        if (!/^[A-Za-z0-9_-]{1,160}$/.test(studentId)) return json({ error: "Valid student account is required" }, 400, cors);
+        const token = getStudentRememberToken(request, studentId);
+        if (token) {
+          await env.DB.prepare(`
+            UPDATE student_sessions SET revoked_at = ?
+            WHERE student_id = ? AND session_hash = ? AND revoked_at IS NULL
+          `).bind(new Date().toISOString(), studentId, await sha256(token)).run();
+        }
+        const secure = new URL(request.url).protocol === "https:";
+        return jsonWithCookies({ ok: true }, 200, cors, [studentRememberCookie(studentId, "", 0, secure)]);
       }
 
       if (url.pathname === "/api/auth/me" && request.method === "GET") {
@@ -1924,11 +2033,13 @@ export default {
         if (lessonNumber !== null && (!Number.isInteger(lessonNumber) || lessonNumber < 0 || lessonNumber > 10000)) return json({ error: "Lesson number is out of range" }, 400, cors);
         if (durationMinutes !== null && (!Number.isInteger(durationMinutes) || durationMinutes < 0 || durationMinutes > 1440)) return json({ error: "Duration is out of range" }, 400, cors);
         const blocksResult = normalizeLessonBlocks(body.blocks);
+        const pagesResult = normalizeLessonPages(body.pages, body.summary, body.book);
         const resourcesResult = normalizeExternalLessonResources(body.resources);
         if (publishAt && !Number.isFinite(Date.parse(publishAt))) return json({ error: "Invalid publish date" }, 400, cors);
         if (status === "scheduled" && !publishAt) return json({ error: "A scheduled lesson needs a publish date" }, 400, cors);
         if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 10000) return json({ error: "Lesson order must be between 0 and 10000" }, 400, cors);
         if (blocksResult.error) return json({ error: blocksResult.error }, 400, cors);
+        if (pagesResult.error) return json({ error: pagesResult.error }, 400, cors);
         if (resourcesResult.error) return json({ error: resourcesResult.error }, 400, cors);
         const id = randomId("lesson-");
         if (body.courseId) {
@@ -2019,6 +2130,12 @@ export default {
             INSERT INTO lesson_blocks (id, lesson_id, block_type, content_json, sort_order)
             VALUES (?, ?, ?, ?, ?)
           `).bind(randomId("block-"), id, block.type, JSON.stringify(block.content), block.sortOrder));
+        }
+        if (pagesResult.contentJson !== null) {
+          statements.push(env.DB.prepare(`
+            INSERT INTO lesson_blocks (id, lesson_id, block_type, content_json, sort_order)
+            VALUES (?, ?, 'legacy_pages', ?, 1000)
+          `).bind(randomId("block-"), id, pagesResult.contentJson));
         }
         await env.DB.batch(statements);
         return json({ ok: true, lesson: { id, name, status } }, 201, cors);
@@ -2119,8 +2236,10 @@ export default {
         const fields = [];
         const values = [];
         const blocksResult = normalizeLessonBlocks(body.blocks);
+        const pagesResult = normalizeLessonPages(body.pages, body.summary, body.book);
         const resourcesResult = normalizeExternalLessonResources(body.resources);
         if (blocksResult.error) return json({ error: blocksResult.error }, 400, cors);
+        if (pagesResult.error) return json({ error: pagesResult.error }, 400, cors);
         if (resourcesResult.error) return json({ error: resourcesResult.error }, 400, cors);
         if (body.name !== undefined) {
           const name = String(body.name).trim();
@@ -2206,13 +2325,20 @@ export default {
           });
         }
         if (blocksResult.blocks !== null) {
-          statements.push(env.DB.prepare("DELETE FROM lesson_blocks WHERE lesson_id = ?").bind(lessonId));
+          statements.push(env.DB.prepare("DELETE FROM lesson_blocks WHERE lesson_id = ? AND block_type != 'legacy_pages'").bind(lessonId));
           for (const block of blocksResult.blocks) {
             statements.push(env.DB.prepare(`
               INSERT INTO lesson_blocks (id, lesson_id, block_type, content_json, sort_order)
               VALUES (?, ?, ?, ?, ?)
             `).bind(randomId("block-"), lessonId, block.type, JSON.stringify(block.content), block.sortOrder));
           }
+        }
+        if (pagesResult.contentJson !== null) {
+          statements.push(env.DB.prepare("DELETE FROM lesson_blocks WHERE lesson_id = ? AND block_type = 'legacy_pages'").bind(lessonId));
+          statements.push(env.DB.prepare(`
+            INSERT INTO lesson_blocks (id, lesson_id, block_type, content_json, sort_order)
+            VALUES (?, ?, 'legacy_pages', ?, 1000)
+          `).bind(randomId("block-"), lessonId, pagesResult.contentJson));
         }
         let mediaCount = 0;
         if (body.mediaIds !== undefined) {
@@ -2422,6 +2548,87 @@ export default {
         await env.DB.prepare(`UPDATE question_banks SET ${fields.join(", ")} WHERE id = ? AND owner_id = ?`)
           .bind(...values).run();
         return json({ ok: true }, 200, cors);
+      }
+
+      if (url.pathname === "/api/question-banks/stats" && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const accessible = `
+          (q.owner_id = ? OR q.bank_id IN (
+            SELECT id FROM question_banks WHERE visibility = 'central'
+            UNION SELECT bank_id FROM question_bank_collaborators WHERE teacher_id = ?
+          ))
+        `;
+        const [summary, byType, byDifficulty, bySubject, byTeacher, recent, mostUsed, review] = await env.DB.batch([
+          env.DB.prepare(`
+            SELECT COUNT(*) AS total,
+                   SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
+                   SUM(CASE WHEN status = 'archived' THEN 1 ELSE 0 END) AS archived,
+                   SUM(CASE WHEN ai_generated = 1 THEN 1 ELSE 0 END) AS ai_generated
+            FROM questions q WHERE ${accessible}
+          `).bind(session.user_id, session.user_id),
+          env.DB.prepare(`SELECT type, COUNT(*) AS count FROM questions q WHERE ${accessible} GROUP BY type`).bind(session.user_id, session.user_id),
+          env.DB.prepare(`SELECT difficulty, COUNT(*) AS count FROM questions q WHERE ${accessible} GROUP BY difficulty`).bind(session.user_id, session.user_id),
+          env.DB.prepare(`SELECT COALESCE(subject, 'غير محدد') AS subject, COUNT(*) AS count FROM questions q WHERE ${accessible} GROUP BY subject`).bind(session.user_id, session.user_id),
+          env.DB.prepare(`
+            SELECT t.name AS teacher_name, COUNT(q.id) AS count
+            FROM questions q JOIN teachers t ON t.id = q.teacher_id
+            WHERE ${accessible} GROUP BY t.id, t.name ORDER BY count DESC
+          `).bind(session.user_id, session.user_id),
+          env.DB.prepare(`SELECT id, code, prompt, type, difficulty, created_at FROM questions q WHERE ${accessible} ORDER BY created_at DESC LIMIT 10`).bind(session.user_id, session.user_id),
+          env.DB.prepare(`SELECT id, code, prompt, type, difficulty, usage_count FROM questions q WHERE ${accessible} ORDER BY usage_count DESC LIMIT 10`).bind(session.user_id, session.user_id),
+          env.DB.prepare(`SELECT COUNT(*) AS count FROM questions q WHERE ${accessible} AND (status = 'needs_review' OR review_status = 'pending')`).bind(session.user_id, session.user_id),
+        ]);
+        const bankCount = await env.DB.prepare(`
+          SELECT COUNT(*) AS count FROM question_banks
+          WHERE owner_id = ? OR visibility = 'central'
+             OR id IN (SELECT bank_id FROM question_bank_collaborators WHERE teacher_id = ?)
+        `).bind(session.user_id, session.user_id).first();
+        return json({
+          stats: {
+            banks: Number(bankCount?.count || 0),
+            ...(summary.results?.[0] || {}),
+            byType: byType.results || [],
+            byDifficulty: byDifficulty.results || [],
+            bySubject: bySubject.results || [],
+            byTeacher: byTeacher.results || [],
+            recent: recent.results || [],
+            mostUsed: mostUsed.results || [],
+            needsReview: Number(review.results?.[0]?.count || 0),
+          },
+        }, 200, cors);
+      }
+
+      if (/^\/api\/question-banks\/[^/]+\/usage$/.test(url.pathname) && request.method === "POST") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const bankId = decodeURIComponent(url.pathname.split("/")[3] || "");
+        const body = await readJson(request);
+        const questionId = String(body.questionId || "");
+        const targetType = String(body.targetType || "");
+        const targetId = String(body.targetId || "");
+        if (!["exam", "homework", "lesson"].includes(targetType) || !targetId) {
+          return json({ error: "Valid targetType and targetId are required" }, 400, cors);
+        }
+        const bank = await env.DB.prepare(`
+          SELECT id FROM question_banks
+          WHERE id = ? AND (owner_id = ? OR visibility IN ('shared', 'central')
+            OR id IN (SELECT bank_id FROM question_bank_collaborators WHERE teacher_id = ?))
+        `).bind(bankId, session.user_id, session.user_id).first();
+        if (!bank) return json({ error: "Question bank not found or inaccessible" }, 404, cors);
+        const question = await env.DB.prepare(
+          "SELECT id FROM questions WHERE id = ? AND bank_id = ?",
+        ).bind(questionId, bankId).first();
+        if (!question) return json({ error: "Question not found in bank" }, 404, cors);
+        await env.DB.batch([
+          env.DB.prepare(`
+            INSERT INTO question_usage (id, question_id, target_type, target_id, teacher_id)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(question_id, target_type, target_id) DO NOTHING
+          `).bind(randomId("question-usage-"), questionId, targetType, targetId, session.user_id),
+          env.DB.prepare("UPDATE questions SET usage_count = usage_count + 1 WHERE id = ?").bind(questionId),
+        ]);
+        return json({ ok: true }, 201, cors);
       }
 
       if (url.pathname.startsWith("/api/question-banks/") && request.method === "DELETE") {
@@ -2785,6 +2992,42 @@ export default {
         return json({ ok: true }, 200, cors);
       }
 
+      if (url.pathname === "/api/questions" && request.method === "GET") {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const bankId = String(url.searchParams.get("bankId") || "");
+        const status = String(url.searchParams.get("status") || "");
+        const difficulty = String(url.searchParams.get("difficulty") || "");
+        const type = String(url.searchParams.get("type") || "");
+        const search = String(url.searchParams.get("search") || "").trim().toLocaleLowerCase();
+        const where = [
+          "(q.owner_id = ? OR q.bank_id IN (SELECT id FROM question_banks WHERE visibility = 'central') OR q.bank_id IN (SELECT bank_id FROM question_bank_collaborators WHERE teacher_id = ?))",
+        ];
+        const binds = [session.user_id, session.user_id];
+        if (bankId) { where.push("q.bank_id = ?"); binds.push(bankId); }
+        if (["draft", "active", "archived", "needs_review"].includes(status)) { where.push("q.status = ?"); binds.push(status); }
+        if (["easy", "medium", "hard"].includes(difficulty)) { where.push("q.difficulty = ?"); binds.push(difficulty); }
+        if (type) { where.push("q.type = ?"); binds.push(type); }
+        if (search) { where.push("(LOWER(q.prompt) LIKE ? OR LOWER(COALESCE(q.code, '')) LIKE ? OR LOWER(COALESCE(q.keywords, '')) LIKE ?)"); binds.push(`%${search}%`, `%${search}%`, `%${search}%`); }
+        const { page, limit, offset } = parsePagination(url);
+        const count = await env.DB.prepare(
+          `SELECT COUNT(*) AS count FROM questions q WHERE ${where.join(" AND ")}`,
+        ).bind(...binds).first();
+        const rows = await env.DB.prepare(`
+          SELECT q.id, q.code, q.bank_id, q.prompt, q.type, q.points, q.difficulty, q.category,
+                 q.skill, q.status, q.review_status, q.version, q.keywords, q.subject, q.stage,
+                 q.level, q.language, q.usage_count, q.ai_generated, q.created_at, q.updated_at
+          FROM questions q
+          WHERE ${where.join(" AND ")}
+          ORDER BY q.updated_at DESC, q.created_at DESC
+          LIMIT ? OFFSET ?
+        `).bind(...binds, limit, offset).all();
+        return json({
+          questions: rows.results || [],
+          pagination: paginationMeta(count?.count, page, limit),
+        }, 200, cors);
+      }
+
       if (url.pathname === "/api/questions" && request.method === "POST") {
         const session = await getSession(env, request);
         if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
@@ -2893,6 +3136,56 @@ export default {
           throw error;
         }
         return json({ ok: true, question: { id, code, prompt, type } }, 201, cors);
+      }
+
+      if (/^\/api\/questions\/[^/]+$/.test(url.pathname) && ["PATCH", "DELETE"].includes(request.method)) {
+        const session = await getSession(env, request);
+        if (!session || session.role !== "teacher") return json({ error: "Teacher authentication required" }, 403, cors);
+        const questionId = decodeURIComponent(url.pathname.slice("/api/questions/".length));
+        const owned = await env.DB.prepare(
+          "SELECT * FROM questions WHERE id = ? AND teacher_id = ?",
+        ).bind(questionId, session.user_id).first();
+        if (!owned) return json({ error: "Question not found or not owned" }, 404, cors);
+        if (request.method === "DELETE") {
+          await env.DB.prepare(
+            "UPDATE questions SET status = 'archived', updated_at = ? WHERE id = ?",
+          ).bind(new Date().toISOString(), questionId).run();
+          return json({ ok: true, archived: true }, 200, cors);
+        }
+        const body = await readJson(request);
+        const fields = [];
+        const values = [];
+        const addField = (column, value) => { fields.push(`${column} = ?`); values.push(value); };
+        if (body.prompt !== undefined) {
+          const prompt = String(body.prompt || "").trim();
+          if (!prompt || prompt.length > 5000) return json({ error: "Invalid question prompt" }, 400, cors);
+          addField("prompt", prompt);
+        }
+        if (body.category !== undefined) addField("category", String(body.category || "").trim().slice(0, 120) || null);
+        if (body.skill !== undefined) addField("skill", String(body.skill || "").trim().slice(0, 120) || null);
+        if (body.subject !== undefined) addField("subject", String(body.subject || "").trim().slice(0, 120) || null);
+        if (body.stage !== undefined) addField("stage", String(body.stage || "").trim().slice(0, 120) || null);
+        if (body.level !== undefined) addField("level", String(body.level || "").trim().slice(0, 120) || null);
+        if (body.keywords !== undefined) addField("keywords", String(body.keywords || "").trim().slice(0, 1000) || null);
+        if (["easy", "medium", "hard"].includes(body.difficulty)) addField("difficulty", body.difficulty);
+        if (["draft", "active", "archived", "needs_review"].includes(body.status)) addField("status", body.status);
+        if (["draft", "pending", "approved", "rejected"].includes(body.reviewStatus)) addField("review_status", body.reviewStatus);
+        if (body.explanation !== undefined) addField("explanation", String(body.explanation || "").slice(0, 5000) || null);
+        if (body.wrongExplanation !== undefined) addField("wrong_explanation", String(body.wrongExplanation || "").slice(0, 5000) || null);
+        if (body.reviewNote !== undefined) addField("review_note", String(body.reviewNote || "").slice(0, 5000) || null);
+        if (body.lessonId !== undefined) addField("lesson_id", String(body.lessonId || "").trim() || null);
+        if (!fields.length) return json({ error: "No question changes supplied" }, 400, cors);
+        const newVersion = Number(owned.version || 1) + 1;
+        fields.push("version = ?", "updated_at = ?");
+        values.push(newVersion, new Date().toISOString(), questionId);
+        await env.DB.batch([
+          env.DB.prepare(`
+            INSERT INTO question_versions (id, question_id, version, teacher_id, snapshot_json, change_note)
+            VALUES (?, ?, ?, ?, ?, ?)
+          `).bind(randomId("question-version-"), questionId, newVersion, session.user_id, JSON.stringify(owned), String(body.changeNote || "").slice(0, 1000) || null),
+          env.DB.prepare(`UPDATE questions SET ${fields.join(", ")} WHERE id = ?`).bind(...values),
+        ]);
+        return json({ ok: true, version: newVersion }, 200, cors);
       }
 
       if (url.pathname === "/api/writing-questions" && request.method === "GET") {

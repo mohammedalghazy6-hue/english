@@ -29,6 +29,7 @@ let persistencePath = "";
 let testConfigPath = "";
 let teacherCookie = "";
 let aliceCookie = "";
+let aliceRememberCookie = "";
 let bobCookie = "";
 let carolCookie = "";
 let classId = "";
@@ -194,6 +195,21 @@ function sessionCookie(response) {
   return value.split(";", 1)[0];
 }
 
+function responseCookies(response) {
+  return typeof response.headers.getSetCookie === "function"
+    ? response.headers.getSetCookie()
+    : [response.headers.get("set-cookie") || ""];
+}
+
+function namedCookie(response, name) {
+  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = responseCookies(response)
+    .map((cookie) => cookie.match(new RegExp(`(?:^|[,;]\\s*)${escapedName}=([^;,]*)`)))
+    .find(Boolean);
+  assert.ok(match, `response must set ${name}`);
+  return `${name}=${match[1]}`;
+}
+
 test("local Worker integration QA", { timeout: 180_000 }, async (t) => {
   await t.test("health, request guards, and teacher authentication", async () => {
     const health = await api("/api/health");
@@ -343,12 +359,32 @@ test("local Worker integration QA", { timeout: 180_000 }, async (t) => {
         courseId,
         status: "published",
         content: "<p>Lesson is visible to assigned students.</p>",
+        pages: [
+          { id: "cloud-page-html", title: "HTML page", pageType: "html", html: "<h2>Cloud page</h2><p>Editable content</p>" },
+          { id: "cloud-page-video", title: "Video page", pageType: "youtube", youtubeUrl: "https://youtu.be/abcdefghijk" },
+        ],
+        summary: { concepts: "Cloud summary" },
+        book: { title: "Cloud book" },
+        blocks: [{ type: "vocabulary", word: "lesson", translation: "درس" }],
         classIds: [classId],
         mediaIds: [mediaId],
       },
     });
     assert.equal(lesson.response.status, 201);
     lessonId = lesson.data.lesson.id;
+    const cloudLessonUpdate = await api(`/api/lessons/${encodeURIComponent(lessonId)}`, {
+      method: "PATCH",
+      cookie: teacherCookie,
+      body: { blocks: [] },
+    });
+    assert.equal(cloudLessonUpdate.response.status, 200);
+    const savedCloudLesson = await api(`/api/lessons/${encodeURIComponent(lessonId)}`, { cookie: teacherCookie });
+    const savedCloudPages = savedCloudLesson.data.blocks.find((block) => block.type === "legacy_pages");
+    assert.equal(savedCloudPages.pages.length, 2, "updating standard blocks must preserve cloud lesson pages");
+    assert.equal(savedCloudPages.pages[0].pageType, "html");
+    assert.equal(savedCloudPages.pages[1].pageType, "youtube");
+    assert.equal(savedCloudPages.summary.concepts, "Cloud summary");
+    assert.deepEqual(savedCloudLesson.data.blocks.filter((block) => block.type === "vocabulary"), []);
 
     const localSync = await api("/api/lessons/sync-local", {
       method: "POST",
@@ -502,7 +538,37 @@ test("local Worker integration QA", { timeout: 180_000 }, async (t) => {
       assert.equal(result.response.status, 200);
       return sessionCookie(result.response);
     };
-    aliceCookie = await login("QA Alice", studentCodes.alice);
+    const rememberedLogin = await api("/api/auth/student/login", {
+      method: "POST",
+      body: { name: "QA Alice", code: studentCodes.alice, remember: true },
+    });
+    assert.equal(rememberedLogin.response.status, 200);
+    aliceCookie = sessionCookie(rememberedLogin.response);
+    aliceRememberCookie = namedCookie(rememberedLogin.response, `itqan_student_${aliceId}`);
+    const rememberedCookieHeader = responseCookies(rememberedLogin.response)
+      .find((cookie) => cookie.includes(`itqan_student_${aliceId}=`));
+    assert.match(rememberedCookieHeader, /HttpOnly/i);
+    assert.match(rememberedCookieHeader, /Max-Age=2592000/i);
+
+    const oldRememberCookie = aliceRememberCookie;
+    const restoredLogin = await api("/api/auth/student/account/restore", {
+      method: "POST",
+      cookie: aliceRememberCookie,
+      body: { studentId: aliceId },
+    });
+    assert.equal(restoredLogin.response.status, 200);
+    assert.equal(restoredLogin.data.user.id, aliceId);
+    aliceCookie = sessionCookie(restoredLogin.response);
+    aliceRememberCookie = namedCookie(restoredLogin.response, `itqan_student_${aliceId}`);
+    assert.notEqual(aliceRememberCookie, oldRememberCookie, "restoring an account must rotate its remembered cookie");
+
+    const revokedRememberCookie = await api("/api/auth/student/account/restore", {
+      method: "POST",
+      cookie: oldRememberCookie,
+      body: { studentId: aliceId },
+    });
+    assert.equal(revokedRememberCookie.response.status, 401, "the previous remembered cookie must be revoked");
+
     bobCookie = await login("QA Bob", studentCodes.bob);
     carolCookie = await login("QA Carol", studentCodes.carol);
 
@@ -851,5 +917,19 @@ test("local Worker integration QA", { timeout: 180_000 }, async (t) => {
     assert.equal(logout.response.status, 200);
     const revoked = await api("/api/classes", { cookie: aliceCookie });
     assert.equal(revoked.response.status, 401);
+
+    const forget = await api("/api/auth/student/account/forget", {
+      method: "POST",
+      cookie: aliceRememberCookie,
+      body: { studentId: aliceId },
+    });
+    assert.equal(forget.response.status, 200);
+    assert.match(responseCookies(forget.response).join(","), new RegExp(`itqan_student_${aliceId}=;.*Max-Age=0`));
+    const forgottenRestore = await api("/api/auth/student/account/restore", {
+      method: "POST",
+      cookie: aliceRememberCookie,
+      body: { studentId: aliceId },
+    });
+    assert.equal(forgottenRestore.response.status, 401, "forgetting an account must revoke its remembered cookie");
   });
 });

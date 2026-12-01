@@ -125,6 +125,7 @@ if (!state.lessonReader.preferences || typeof state.lessonReader.preferences !==
 if (!state.lessonReader.audioProgress || typeof state.lessonReader.audioProgress !== "object") state.lessonReader.audioProgress = {};
 if (!state.lessonReader.flashcardReviews || typeof state.lessonReader.flashcardReviews !== "object") state.lessonReader.flashcardReviews = {};
 if (!state.lessonReader.flashcardMissed || typeof state.lessonReader.flashcardMissed !== "object") state.lessonReader.flashcardMissed = {};
+if (!state.lessonReader.savedWords || typeof state.lessonReader.savedWords !== "object") state.lessonReader.savedWords = {};
 if (!Array.isArray(state.bookTemplates)) state.bookTemplates = [];
 if (!state.lessonFonts || typeof state.lessonFonts !== "object") state.lessonFonts = {};
 LESSON_EDITOR_FONTS.forEach((font) => {
@@ -144,6 +145,11 @@ let lessonPageIdCounter = 0;
 function getActiveLesson() {
   if (activeCloudLesson?.id === activeLessonId) return activeCloudLesson;
   return state.lessons.find((item) => item.id === activeLessonId);
+}
+
+function getLessonById(lessonId) {
+  if (activeCloudLesson?.id === lessonId) return activeCloudLesson;
+  return state.lessons.find((item) => item.id === lessonId);
 }
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -244,6 +250,32 @@ function createLegacyLessonPages(lesson) {
   });
 }
 
+function createLessonPagesFromHtml(lessonId, html) {
+  return String(html || "")
+    .split(/<!--\s*lesson-page-break\s*-->/i)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part, index) => {
+      const parsed = new DOMParser().parseFromString(part, "text/html");
+      const title = parsed.querySelector("h1, h2, h3")?.textContent.trim() || `صفحة ${index + 1}`;
+      const cleanHtml = sanitizeLessonEditorHtml(parsed.body.innerHTML);
+      return cleanHtml
+        ? { id: `${lessonId}-page-${index + 1}`, title, pageType: "html", html: cleanHtml, media: [], richContent: true }
+        : null;
+    })
+    .filter(Boolean);
+}
+
+function sanitizeImportedLessonHtml(html) {
+  return String(html || "")
+    .split(/<!--\s*lesson-page-break\s*-->/i)
+    .map((part) => {
+      const parsed = new DOMParser().parseFromString(part, "text/html");
+      return sanitizeLessonEditorHtml(parsed.body.innerHTML);
+    })
+    .join(`\n${LESSON_PAGE_BREAK_MARKER}\n`);
+}
+
 function getLessonPages(lesson) {
   return ensureLessonPages(lesson);
 }
@@ -260,6 +292,14 @@ function ensureLessonPages(lesson) {
     hidden: page?.hidden === true,
     locked: page?.locked === true,
     availableAt: typeof page?.availableAt === "string" ? page.availableAt : "",
+    shuffleQuestions: page?.shuffleQuestions === true,
+    maxAttempts: Math.max(1, Math.min(20, Math.floor(Number(page?.maxAttempts) || 1))),
+    correctionMode: page?.correctionMode === "manual" ? "manual" : "automatic",
+    feedbackTiming: page?.feedbackTiming === "afterFinish" ? "afterFinish" : "afterQuestion",
+    answerTimeSeconds: Math.max(0, Math.min(7200, Math.floor(Number(page?.answerTimeSeconds) || 0))),
+    allowRetry: page?.allowRetry !== false,
+    reviewPrevious: page?.reviewPrevious === true,
+    shuffleOptions: page?.shuffleOptions === true,
     ...(page?.pageType === "youtube" ? {
       pageType: "youtube",
       youtubeUrl: String(page.youtubeUrl || "").slice(0, 2048),
@@ -426,7 +466,7 @@ function ensureLessonPages(lesson) {
       if (!question || typeof question !== "object" || typeof question.prompt !== "string" || !question.prompt.trim()) return [];
       const options = (Array.isArray(question.options) ? question.options : [])
         .flatMap((option) => typeof option === "string" && option.trim() ? [option.trim().slice(0, 300)] : [])
-        .slice(0, 10);
+        .slice(0, 100);
       if (options.length < 2) return [];
       const mode = ["quiz", "poll", "survey"].includes(question.mode) ? question.mode : "quiz";
       const correctOptions = [...new Set((Array.isArray(question.correctOptions) ? question.correctOptions : [])
@@ -445,6 +485,14 @@ function ensureLessonPages(lesson) {
         correctOptions: mode === "quiz" ? correctOptions : [],
         allowMultiple: question.allowMultiple === true || (mode === "quiz" && correctOptions.length > 1),
         explanation: typeof question.explanation === "string" ? question.explanation.trim().slice(0, 1000) : "",
+        imageUrl: safeWebUrl(String(question.imageUrl || "").slice(0, 2048)),
+        audioUrl: safeWebUrl(String(question.audioUrl || "").slice(0, 2048)),
+        youtubeUrl: safeWebUrl(String(question.youtubeUrl || "").slice(0, 2048)),
+        wrongExplanation: typeof question.wrongExplanation === "string" ? question.wrongExplanation.trim().slice(0, 1000) : "",
+        points: Math.max(0, Math.min(1000, Number(question.points) || 1)),
+        difficulty: ["easy", "medium", "hard"].includes(question.difficulty) ? question.difficulty : "medium",
+        shuffleOptions: question.shuffleOptions === true,
+        bankCode: typeof question.bankCode === "string" ? question.bankCode.trim().slice(0, 80) : "",
       }];
     }),
   }));
@@ -475,7 +523,7 @@ function normalizeLessonPageLayout(layout = {}) {
 }
 
 const LESSON_EDITOR_ALLOWED_TAGS = new Set([
-  "A", "B", "BLOCKQUOTE", "BR", "CODE", "DEL", "DIV", "EM", "FONT", "H1", "H2", "H3", "H4",
+  "A", "ASIDE", "B", "BLOCKQUOTE", "BR", "CODE", "DEL", "DIV", "EM", "FONT", "H1", "H2", "H3", "H4",
   "HR", "I", "IMG", "INS", "LI", "MARK", "OL", "P", "PRE", "S", "SPAN", "STRONG", "SUB", "SUP",
   "TABLE", "TBODY", "TD", "TFOOT", "TH", "THEAD", "TR", "U", "UL",
 ]);
@@ -573,6 +621,8 @@ function sanitizeLessonEditorHtml(html) {
           return;
         }
         if (["colspan", "rowspan"].includes(name) && /^\d{1,2}$/.test(attribute.value)) return;
+        if (name === "class" && node.tagName === "ASIDE" && /^lesson-callout(?:-(?:info|warning|definition|example))?$/.test(attribute.value)) return;
+        if (name === "data-language" && node.tagName === "PRE" && attribute.value.length <= 50) return;
           if (name === "data-reader-annotation-id" && ["MARK", "SPAN"].includes(node.tagName) && /^[\w-]{1,80}$/.test(attribute.value)) return;
           if (name === "data-reader-highlight" && node.tagName === "MARK" && /^#[\da-f]{6}$/i.test(attribute.value)) return;
           if (name === "data-reader-comment" && node.tagName === "SPAN" && attribute.value.length <= 280) return;
@@ -628,6 +678,10 @@ function getEditorHtml(page) {
 const save = () => {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    if (state.sessionActive && state.role === "teacher"
+      && activeCloudLesson?.id === activeLessonId && ["edit", "book-builder"].includes(readerMode)) {
+      queueCloudLessonPagesSave(activeCloudLesson);
+    }
     return true;
   } catch (error) {
     console.error("تعذر حفظ بيانات المنصة محليًا:", error);
@@ -635,6 +689,51 @@ const save = () => {
     return false;
   }
 };
+function lessonSaveStatusText(saved) {
+  if (!saved) return "تعذر الحفظ.";
+  return activeCloudLesson?.id === activeLessonId && ["edit", "book-builder"].includes(readerMode)
+    ? "جارٍ حفظ التعديلات السحابية…"
+    : "تم الحفظ محليًا.";
+}
+
+let cloudLessonSaveTimer = null;
+let cloudLessonSaveQueue = Promise.resolve();
+
+function queueCloudLessonPagesSave(lesson) {
+  clearTimeout(cloudLessonSaveTimer);
+  cloudLessonSaveTimer = setTimeout(() => {
+    let snapshot;
+    try {
+      snapshot = JSON.parse(JSON.stringify({
+        pages: ensureLessonPages(lesson),
+        summary: lesson.summary || {},
+        book: lesson.book || {},
+      }));
+    } catch (error) {
+      console.error("تعذر تجهيز صفحات الدرس السحابي للحفظ:", error);
+      notify("تعذر تجهيز تغييرات الدرس السحابي للحفظ.");
+      return;
+    }
+    const lessonId = lesson.id;
+    cloudLessonSaveQueue = cloudLessonSaveQueue.then(async () => {
+      await cloudflareUpdateLesson(lessonId, {
+        ...snapshot,
+        summaryText: String(snapshot.summary.concepts || ""),
+      });
+      if (activeCloudLesson?.id === lessonId) {
+        const status = $(".editor-save-state, .book-builder-save-state");
+        if (status) status.textContent = "تم حفظ التعديلات على السحابة.";
+      }
+    }).catch((error) => {
+      console.error("تعذر حفظ صفحات الدرس السحابي:", error);
+      if (activeCloudLesson?.id === lessonId) {
+        const status = $(".editor-save-state, .book-builder-save-state");
+        if (status) status.textContent = "تعذر حفظ التعديلات على السحابة.";
+        notify(error.message || "تعذر حفظ تعديلات الدرس على السحابة.");
+      }
+    });
+  }, 500);
+}
 save();
 
 function notify(message) {

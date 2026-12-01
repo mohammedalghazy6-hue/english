@@ -130,6 +130,23 @@
 .course-card:nth-child(2) .course-cover { background: linear-gradient(145deg,#5c5794,#8a82bc); }
 .course-card:nth-child(3) .course-cover { background: linear-gradient(145deg,#ad7b37,#d3ac67); }
 .course-card:nth-child(4) .course-cover { background: linear-gradient(145deg,#356181,#5d91ae); }
+.cloud-cover-heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.cloud-cover-heading > div { min-width: 0; }
+.cloud-cover-image {
+  display: block;
+  flex: 0 0 auto;
+  width: 96px;
+  height: 128px;
+  object-fit: contain;
+  object-position: center;
+  background: #f3f5f7;
+  border: 1px solid #e2e7eb;
+  border-radius: 8px;
+}
+.cloud-book-cover { width: 96px; height: 128px; }
+.cloud-unit-cover { width: 72px; height: 96px; }
+.cloud-cover-thumbnail { width: 72px; height: 96px; }
+.cloud-book-admin-row > div:first-child { display: flex; align-items: center; gap: 10px; }
 .course-cover span { font-size: 28px; opacity: .8; }
 .course-info { padding: 15px; }
 .course-info h3 { margin: 0 0 5px; font-size: 14px; }

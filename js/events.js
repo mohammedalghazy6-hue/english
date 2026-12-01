@@ -63,6 +63,42 @@ document.addEventListener("keydown", (event) => {
 });
 
 document.addEventListener("change", (event) => {
+  if (event.target.matches("[data-cloud-html-import], [data-editor-html-import]")) {
+    const input = event.target;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    if (!/\.html?$/i.test(file.name) || file.size > 1_000_000) {
+      notify("اختر ملف HTML لا يتجاوز حجمه 1 ميغابايت.");
+      return;
+    }
+    file.text()
+      .then((html) => {
+        if (input.matches("[data-cloud-html-import]")) {
+          const content = input.closest("form, .modal")?.querySelector('[name="content"]');
+          if (!content) throw new Error("تعذر العثور على حقل محتوى الدرس.");
+          content.value = sanitizeImportedLessonHtml(html);
+        } else {
+          const page = editorPage();
+          if (!page || page.pageType !== "html") throw new Error("اختر صفحة HTML لاستيراد محتواها.");
+          const parsed = new DOMParser().parseFromString(html, "text/html");
+          page.html = sanitizeLessonEditorHtml(parsed.body.innerHTML);
+          page.richContent = true;
+          const editor = $(".lesson-editor-content");
+          if (editor) editor.innerHTML = page.html;
+          const saved = save();
+          const status = $(".editor-save-state");
+          if (status) status.textContent = lessonSaveStatusText(saved);
+          if (!saved) return;
+        }
+        notify("تم استيراد ملف HTML وتنظيفه.");
+      })
+      .catch((error) => {
+        console.error("تعذر قراءة ملف HTML:", error);
+        notify("تعذر قراءة ملف HTML.");
+      });
+    return;
+  }
   if (event.target.matches("[data-cloud-student-filter]")) {
     filterCloudStudents();
     return;
@@ -259,7 +295,7 @@ document.addEventListener("change", (event) => {
     updateEditorLayoutStyles(page.layout);
     const saved = save();
     const status = $(".editor-save-state");
-    if (status) status.textContent = saved ? "تم الحفظ محليًا." : "تعذر الحفظ محليًا.";
+    if (status) status.textContent = lessonSaveStatusText(saved);
     return;
   }
   if (event.target.matches("[data-editor-page-speech]")) {
@@ -273,7 +309,7 @@ document.addEventListener("change", (event) => {
       event.target.checked = previousValue;
     }
     const status = $(".editor-save-state");
-    if (status) status.textContent = saved ? "تم الحفظ محليًا." : "تعذر الحفظ محليًا.";
+    if (status) status.textContent = lessonSaveStatusText(saved);
     return;
   }
   if (event.target.matches("[data-setting-key]")) {
@@ -384,7 +420,7 @@ document.addEventListener("input", (event) => {
     if (pageName) pageName.textContent = page.title || `صفحة ${pageIndex + 1}`;
     const saved = save();
     const status = $(".editor-save-state");
-    if (status) status.textContent = saved ? "تم الحفظ محليًا." : "تعذر الحفظ محليًا.";
+    if (status) status.textContent = lessonSaveStatusText(saved);
     return;
   }
   if (event.target.matches("[data-editor-youtube-url]")) {
@@ -398,7 +434,7 @@ document.addEventListener("input", (event) => {
     if (preview) preview.innerHTML = renderYoutubePagePreview(page);
     const saved = save();
     const status = $(".editor-save-state");
-    if (status) status.textContent = saved ? "تم الحفظ محليًا." : "تعذر الحفظ محليًا.";
+    if (status) status.textContent = lessonSaveStatusText(saved);
     return;
   }
   if (event.target.matches("[data-editor-html-source]")) {
@@ -410,7 +446,7 @@ document.addEventListener("input", (event) => {
     if (visualEditor && visualEditor !== event.target) visualEditor.innerHTML = page.html;
     const saved = save();
     const status = $(".editor-save-state");
-    if (status) status.textContent = saved ? "تم الحفظ محليًا." : "تعذر الحفظ محليًا.";
+    if (status) status.textContent = lessonSaveStatusText(saved);
     return;
   }
   if (event.target.matches(".lesson-editor-content")) {
@@ -428,7 +464,7 @@ document.addEventListener("input", (event) => {
     updateEditorLayoutStyles(page.layout);
     const saved = save();
     const status = $(".editor-save-state");
-    if (status) status.textContent = saved ? "تم الحفظ محليًا." : "تعذر الحفظ محليًا.";
+    if (status) status.textContent = lessonSaveStatusText(saved);
     return;
   }
   if (event.target.matches("[data-reader-note]")) {
@@ -656,32 +692,17 @@ document.addEventListener("submit", async (event) => {
     const formData = new FormData(event.target);
     const name = String(formData.get("name") || "").trim();
     const code = String(formData.get("code") || "");
+    const rememberAccount = formData.get("remember") === "on";
     const submit = async () => {
       const button = event.target.querySelector("button[type='submit']");
       if (button) button.disabled = true;
       try {
         const result = await itqanApi("/api/auth/student/login", {
           method: "POST",
-          body: JSON.stringify({ name, code }),
+          body: JSON.stringify({ name, code, remember: rememberAccount }),
         });
-        invalidateApiReads();
-        state.sessionActive = true;
-        state.role = "student";
-        state.currentStudentId = result.user.id;
-        state.cloudUser = {
-          id: result.user.id,
-          role: "student",
-          name: result.user.name || "",
-          stage: result.user.stage || "",
-          level: result.user.level || "",
-        };
-        state.page = "home";
-        save();
-        render();
-        syncOfflineCloudDrafts().catch((error) => {
-          console.error("تعذرت مزامنة مسودات الطالب بعد تسجيل الدخول:", error);
-          notify(error.message || "تعذرت مزامنة مسودات الطالب.");
-        });
+        if (rememberAccount) saveStudentAccount(result.user.id, result.user.name || name);
+        activateStudentSession(result.user);
       } catch (error) {
         notify(error.message || "تعذر تسجيل دخول الطالب.");
       } finally {
@@ -744,7 +765,21 @@ document.addEventListener("submit", async (event) => {
           name: String(data.get("name") || "").trim(),
           courseId: String(data.get("courseId") || ""),
           description: String(data.get("description") || "").trim(),
-          content: String(data.get("content") || ""),
+          ...(() => {
+            const content = sanitizeImportedLessonHtml(String(data.get("content") || ""));
+            const pages = createLessonPagesFromHtml(`cloud-${Date.now()}`, content);
+            return {
+              content: content.length <= 50000 ? content : "",
+              pages,
+              summary: {
+                concepts: String(data.get("summaryText") || ""),
+                definitions: "",
+                rules: "",
+                notes: "",
+              },
+              book: {},
+            };
+          })(),
           status: String(data.get("status") || "draft"),
           publishAt: data.get("publishAt") ? new Date(String(data.get("publishAt"))).toISOString() : "",
           sortOrder: Number(data.get("sortOrder")),
@@ -952,6 +987,67 @@ document.addEventListener("drop", (event) => {
   readerPageIndex = to + 1;
   save(); render();
 });
+
+function activateStudentSession(user) {
+  invalidateApiReads();
+  state.sessionActive = true;
+  state.role = "student";
+  state.currentStudentId = user.id;
+  state.cloudUser = {
+    id: user.id,
+    role: "student",
+    name: user.name || "",
+    stage: user.stage || "",
+    level: user.level || "",
+  };
+  state.localAccessRole = "student";
+  state.page = "home";
+  save();
+  render();
+  syncOfflineCloudDrafts().catch((error) => {
+    console.error("تعذرت مزامنة مسودات الطالب بعد تسجيل الدخول:", error);
+    notify(error.message || "تعذرت مزامنة مسودات الطالب.");
+  });
+}
+
+async function restoreSavedStudentAccount(studentId, button) {
+  try {
+    const result = await itqanApi("/api/auth/student/account/restore", {
+      method: "POST",
+      body: JSON.stringify({ studentId }),
+    });
+    activateStudentSession(result.user);
+  } catch (error) {
+    if (error.status === 401) {
+      removeSavedStudentAccount(studentId);
+      renderLocalAccess("student");
+      notify("انتهت صلاحية الحساب المحفوظ. أدخل الاسم والرمز مرة أخرى لحفظه مجددًا.");
+      return;
+    }
+    if (button) button.disabled = false;
+    notify(error.message || "تعذر تسجيل الدخول بالحساب المحفوظ.");
+  }
+}
+
+async function forgetSavedStudentAccount(studentId) {
+  try {
+    await itqanApi("/api/auth/student/account/forget", {
+      method: "POST",
+      body: JSON.stringify({ studentId }),
+    });
+    if (removeSavedStudentAccount(studentId)) {
+      renderLocalAccess("student");
+      notify("تمت إزالة الحساب المحفوظ من هذا الجهاز.");
+    } else {
+      const button = $$("[data-remove-saved-student]").find((item) => item.dataset.removeSavedStudent === studentId);
+      if (button) button.disabled = false;
+    }
+  } catch (error) {
+    const button = $$("[data-remove-saved-student]").find((item) => item.dataset.removeSavedStudent === studentId);
+    if (button) button.disabled = false;
+    notify(error.message || "تعذر إزالة الحساب المحفوظ.");
+  }
+}
 
 render();
 

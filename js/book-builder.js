@@ -399,7 +399,7 @@ function setNestedBookValue(book, path, value) {
 }
 
 function updateBookBuilderField(input) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson) return;
   const book = ensureLessonBook(lesson);
   const path = input.dataset.bookField;
@@ -412,7 +412,7 @@ function updateBookBuilderField(input) {
   if (!setNestedBookValue(book, path, value)) return;
   const saved = save();
   const status = $(".book-builder-save-state");
-  if (status) status.textContent = saved ? "تم الحفظ محليًا." : "تعذر الحفظ محليًا.";
+  if (status) status.textContent = lessonSaveStatusText(saved);
   if (["title", "subtitle", "author", "cover.primaryColor", "cover.accentColor", "cover.backgroundColor", "cover.fontFamily"].includes(path)) {
     const frontPreview = $('[data-book-cover-preview="front"]');
     const backPreview = $('[data-book-cover-preview="back"]');
@@ -424,7 +424,7 @@ function updateBookBuilderField(input) {
 }
 
 function updateBookPreliminary(input) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson) return;
   const book = ensureLessonBook(lesson);
   const [id, field] = input.dataset.bookPrelimField.split(".");
@@ -432,22 +432,22 @@ function updateBookPreliminary(input) {
   book.preliminaries[id][field] = input.value;
   const saved = save();
   const status = $(".book-builder-save-state");
-  if (status) status.textContent = saved ? "تم الحفظ محليًا." : "تعذر الحفظ محليًا.";
+  if (status) status.textContent = lessonSaveStatusText(saved);
 }
 
 function updateBookPreliminaryEnabled(input) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson) return;
   const page = ensureLessonBook(lesson).preliminaries[input.dataset.bookPrelimEnabled];
   if (!page) return;
   page.enabled = input.checked;
   const saved = save();
   const status = $(".book-builder-save-state");
-  if (status) status.textContent = saved ? "تم الحفظ محليًا." : "تعذر الحفظ محليًا.";
+  if (status) status.textContent = lessonSaveStatusText(saved);
 }
 
 function updateBookPageSection(input) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson) return;
   const page = getLessonPages(lesson).find((item) => item.id === input.dataset.pageId);
   if (!page) return;
@@ -456,7 +456,7 @@ function updateBookPageSection(input) {
   page.sectionId = sectionId && book.structure.some((node) => node.id === sectionId) ? sectionId : "";
   const saved = save();
   const status = $(".book-builder-save-state");
-  if (status) status.textContent = saved ? "تم الحفظ محليًا." : "تعذر الحفظ محليًا.";
+  if (status) status.textContent = lessonSaveStatusText(saved);
 }
 
 async function updateBookCoverImage(file, side) {
@@ -464,7 +464,7 @@ async function updateBookCoverImage(file, side) {
   if (!["frontImage", "backImage"].includes(side)) return;
   try {
     const source = await prepareLessonImage(file);
-    const lesson = state.lessons.find((item) => item.id === activeLessonId);
+    const lesson = getActiveLesson();
     if (!lesson || readerMode !== "book-builder" || !isLessonImageDataUrl(source)) return;
     if (!mutateLessonImageData(lesson, () => {
       ensureLessonBook(lesson).cover[side] = source;
@@ -478,7 +478,7 @@ async function updateBookCoverImage(file, side) {
 }
 
 function removeBookCoverImage(side) {
-  const lesson = state.lessons.find((item) => item.id === activeLessonId);
+  const lesson = getActiveLesson();
   if (!lesson || !["frontImage", "backImage"].includes(side)) return;
   if (mutateLessonImageData(lesson, () => {
     ensureLessonBook(lesson).cover[side] = "";

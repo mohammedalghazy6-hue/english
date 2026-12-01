@@ -50,10 +50,15 @@ The API authenticates browser requests using an HttpOnly `itqan_session` cookie.
 Sessions must be restored through `/api/auth/me`; cookies are never JavaScript-readable.
 Mutations require `X-Itqan-Client: 1`, and browser Origin plus CORS headers are
 validated server-side. CORS does not authorize an unauthenticated request.
+Students may opt to remember an account on a shared device. The browser stores
+only the account ID and display name locally; a separate 30-day HttpOnly cookie
+is scoped to the student-account restore/forget routes. Restoring rotates that
+cookie and creates a regular 12-hour session. Forgetting the account revokes its
+remembered session; changing the student's login code also revokes all sessions.
 
 | Area | Routes |
 | --- | --- |
-| Authentication | `/api/auth/bootstrap-teacher`, `/api/auth/teacher/login`, `/api/auth/student/login`, `/api/auth/logout`, `/api/auth/me`, password/code/profile routes |
+| Authentication | `/api/auth/bootstrap-teacher`, `/api/auth/teacher/login`, `/api/auth/student/login`, `/api/auth/student/account/restore`, `/api/auth/student/account/forget`, `/api/auth/logout`, `/api/auth/me`, password/code/profile routes |
 | Teachers | `/api/auth/profile`, `/api/dashboard` |
 | Students | `/api/students`, `/api/students/:id/activity` |
 | Classes | `/api/classes`, `/api/classes/:id` |
