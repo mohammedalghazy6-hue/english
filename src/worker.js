@@ -130,6 +130,18 @@ function lessonContentParts(content) {
     .filter(Boolean);
 }
 
+function lessonPageContent(page) {
+  if (typeof page?.html === "string") return page.html.trim();
+  if (typeof page?.text !== "string" || !page.text.trim()) return "";
+  const escapedText = page.text.replace(/[&<>"]/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+  })[character]);
+  return `<p>${escapedText}</p>`;
+}
+
 function normalizedAnswerText(value) {
   return String(value || "")
     .normalize("NFKC")
@@ -251,7 +263,7 @@ function normalizeLessonBlocks(value) {
 }
 
 function normalizeLessonPages(value, summary = {}, book = {}) {
-  if (value === undefined) return { contentJson: null };
+  if (value === undefined) return { contentJson: null, pages: null };
   if (!Array.isArray(value) || value.length > 100) {
     return { error: "pages must be an array with no more than 100 entries" };
   }
@@ -280,7 +292,7 @@ function normalizeLessonPages(value, summary = {}, book = {}) {
   if (new TextEncoder().encode(contentJson).byteLength > 10 * 1024 * 1024) {
     return { error: "Lesson pages are too large to save (10 MB limit)" };
   }
-  return { contentJson };
+  return { contentJson, pages: value };
 }
 
 function normalizeExternalLessonResources(value) {
@@ -2086,7 +2098,10 @@ export default {
           ).bind(session.user_id, ...classIds).first();
           if (Number(ownedClasses?.count || 0) !== classIds.length) return json({ error: "One or more classes were not found" }, 404, cors);
         }
-        lessonContentParts(body.content).forEach((content, index) => {
+        const contentParts = body.content !== undefined
+          ? lessonContentParts(body.content)
+          : (pagesResult.pages || []).map(lessonPageContent).filter(Boolean);
+        contentParts.forEach((content, index) => {
           statements.push(env.DB.prepare(`
            INSERT INTO lesson_sections (id, lesson_id, title, content_html, sort_order)
            VALUES (?, ?, ?, ?, ?)
@@ -2314,10 +2329,13 @@ export default {
             `UPDATE lessons SET ${fields.join(", ")} WHERE id = ? AND teacher_id = ?`,
           ).bind(...values));
         }
-        if (body.content !== undefined) {
+        if (body.content !== undefined || pagesResult.pages !== null) {
           statements.push(env.DB.prepare("DELETE FROM lesson_sections WHERE lesson_id = ?").bind(lessonId));
           const sectionTitle = String(body.name || "").trim() || "محتوى الدرس";
-          lessonContentParts(body.content).forEach((content, index) => {
+          const contentParts = body.content !== undefined
+            ? lessonContentParts(body.content)
+            : (pagesResult.pages || []).map(lessonPageContent).filter(Boolean);
+          contentParts.forEach((content, index) => {
             statements.push(env.DB.prepare(`
               INSERT INTO lesson_sections (id, lesson_id, title, content_html, sort_order)
               VALUES (?, ?, ?, ?, ?)

@@ -696,12 +696,14 @@ function lessonSaveStatusText(saved) {
     : "تم الحفظ محليًا.";
 }
 
-let cloudLessonSaveTimer = null;
+const cloudLessonSaveTimers = new Map();
 let cloudLessonSaveQueue = Promise.resolve();
 
 function queueCloudLessonPagesSave(lesson) {
-  clearTimeout(cloudLessonSaveTimer);
-  cloudLessonSaveTimer = setTimeout(() => {
+  const lessonId = lesson.id;
+  clearTimeout(cloudLessonSaveTimers.get(lessonId));
+  const timer = setTimeout(() => {
+    cloudLessonSaveTimers.delete(lessonId);
     let snapshot;
     try {
       snapshot = JSON.parse(JSON.stringify({
@@ -714,7 +716,6 @@ function queueCloudLessonPagesSave(lesson) {
       notify("تعذر تجهيز تغييرات الدرس السحابي للحفظ.");
       return;
     }
-    const lessonId = lesson.id;
     cloudLessonSaveQueue = cloudLessonSaveQueue.then(async () => {
       await cloudflareUpdateLesson(lessonId, {
         ...snapshot,
@@ -729,10 +730,11 @@ function queueCloudLessonPagesSave(lesson) {
       if (activeCloudLesson?.id === lessonId) {
         const status = $(".editor-save-state, .book-builder-save-state");
         if (status) status.textContent = "تعذر حفظ التعديلات على السحابة.";
-        notify(error.message || "تعذر حفظ تعديلات الدرس على السحابة.");
       }
+      notify(error.message || "تعذر حفظ تعديلات الدرس على السحابة.");
     });
   }, 500);
+  cloudLessonSaveTimers.set(lessonId, timer);
 }
 save();
 

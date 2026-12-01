@@ -769,7 +769,7 @@ document.addEventListener("submit", async (event) => {
             const content = sanitizeImportedLessonHtml(String(data.get("content") || ""));
             const pages = createLessonPagesFromHtml(`cloud-${Date.now()}`, content);
             return {
-              content: content.length <= 50000 ? content : "",
+              ...(content.length <= 50000 ? { content } : {}),
               pages,
               summary: {
                 concepts: String(data.get("summaryText") || ""),

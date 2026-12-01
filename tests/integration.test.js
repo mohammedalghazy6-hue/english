@@ -385,6 +385,18 @@ test("local Worker integration QA", { timeout: 180_000 }, async (t) => {
     assert.equal(savedCloudPages.pages[1].pageType, "youtube");
     assert.equal(savedCloudPages.summary.concepts, "Cloud summary");
     assert.deepEqual(savedCloudLesson.data.blocks.filter((block) => block.type === "vocabulary"), []);
+    const updatedPages = savedCloudPages.pages.map((page, index) => index === 0
+      ? { ...page, html: "<h2>Updated cloud page</h2>" }
+      : page);
+    const cloudPagesUpdate = await api(`/api/lessons/${encodeURIComponent(lessonId)}`, {
+      method: "PATCH",
+      cookie: teacherCookie,
+      body: { pages: updatedPages, summary: savedCloudPages.summary, book: savedCloudPages.book },
+    });
+    assert.equal(cloudPagesUpdate.response.status, 200);
+    const updatedCloudLesson = await api(`/api/lessons/${encodeURIComponent(lessonId)}`, { cookie: teacherCookie });
+    assert.equal(updatedCloudLesson.data.blocks.find((block) => block.type === "legacy_pages").pages[0].html, "<h2>Updated cloud page</h2>");
+    assert.match(updatedCloudLesson.data.sections[0].content_html, /Updated cloud page/);
 
     const localSync = await api("/api/lessons/sync-local", {
       method: "POST",
