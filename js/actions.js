@@ -21,7 +21,18 @@ function renderCloudActivityCards(activities, submissions, kind = "") {
             : ["لم يبدأ الحل", "upcoming"];
     const canOpen = !expired && (Boolean(draft) || attemptsLeft > 0);
     const buttonLabel = draft ? "متابعة المسودة" : latest ? "محاولة أخرى" : "ابدأ الحل";
-    return `<article class="activity-item"><span class="activity-mark">${iconSvg(activity.kind === "exam" ? "quiz" : "check", 16)}</span><div style="flex:1"><strong>${escapeHTML(activity.name)}</strong><p>${activity.kind === "exam" ? "اختبار" : "واجب"} · <span class="status ${status[1]}">${status[0]}</span></p>${activity.due_at ? `<small>موعد التسليم: ${escapeHTML(new Date(activity.due_at).toLocaleString("ar-SA"))}</small>` : ""}${latest ? `<small>المحاولة ${latest.attempt_number} · ${escapeHTML(latest.submitted_at || "")}</small>` : ""}</div>${canOpen ? `<button class="button small" data-action="solve-cloud-activity" data-id="${escapeHTML(activity.id)}">${buttonLabel}</button>` : `<span class="status closed">${attemptsLeft === 0 ? "اكتملت المحاولات" : "مغلق"}</span>`}</article>`;
+    const activityLabel = { exam: "اختبار", homework: "واجب", poll: "استطلاع", survey: "استبيان" }[activity.kind] || "نشاط";
+    return `<article class="activity-item"><span class="activity-mark">${iconSvg(activity.kind === "exam" ? "quiz" : "check", 16)}</span><div style="flex:1"><strong>${escapeHTML(activity.name)}</strong><p>${activityLabel} · <span class="status ${status[1]}">${status[0]}</span></p>${activity.due_at ? `<small>موعد التسليم: ${escapeHTML(new Date(activity.due_at).toLocaleString("ar-SA"))}</small>` : ""}${latest ? `<small>المحاولة ${latest.attempt_number} · ${escapeHTML(latest.submitted_at || "")}</small>` : ""}</div>${canOpen ? `<button class="button small" data-action="solve-cloud-activity" data-id="${escapeHTML(activity.id)}">${buttonLabel}</button>` : `<span class="status closed">${attemptsLeft === 0 ? "اكتملت المحاولات" : "مغلق"}</span>`}</article>`;
+  }).join("")}</div>`;
+}
+
+function renderTeacherCloudActivityCards(activities) {
+  const homework = activities.filter((activity) => activity.kind === "homework");
+  if (!homework.length) return `<div class="empty-state">لا توجد واجبات سحابية بعد. أنشئ واجبًا من النموذج أعلاه.</div>`;
+  const statusLabels = { draft: ["مسودة", "closed"], published: ["منشور", "open"], scheduled: ["مجدول", "upcoming"], archived: ["مؤرشف", "closed"] };
+  return `<div class="activity-list">${homework.map((activity) => {
+    const [statusLabel, statusClass] = statusLabels[activity.status] || [activity.status, "closed"];
+    return `<article class="activity-item"><span class="activity-mark">${iconSvg("check", 16)}</span><div style="flex:1"><strong>${escapeHTML(activity.name)}</strong><p>واجب · <span class="status ${statusClass}">${escapeHTML(statusLabel)}</span></p>${activity.description ? `<p>${escapeHTML(activity.description)}</p>` : ""}${activity.starts_at ? `<small>يبدأ: ${escapeHTML(new Date(activity.starts_at).toLocaleString("ar-SA"))} · </small>` : ""}${activity.due_at ? `<small>موعد التسليم: ${escapeHTML(new Date(activity.due_at).toLocaleString("ar-SA"))} · </small>` : ""}<small>${Number(activity.max_attempts || 1)} محاولات · ${Number(activity.total_points || 0)} درجة</small></div><div class="card-actions"><button class="button small secondary" data-action="edit-cloud-activity" data-id="${escapeHTML(activity.id)}">تعديل</button><button class="button small secondary" data-action="add-cloud-question" data-id="${escapeHTML(activity.id)}">إضافة سؤال</button><button class="button small" data-action="view-cloud-submissions" data-id="${escapeHTML(activity.id)}">التسليمات</button><button class="button small danger" data-action="delete-cloud-activity" data-id="${escapeHTML(activity.id)}">حذف</button></div></article>`;
   }).join("")}</div>`;
 }
 
@@ -119,10 +130,12 @@ function render() {
   buildPinterestWidgets();
   renderNotifications();
   if (state.sessionActive && state.role === "teacher" && state.page === "home") {
-    cloudflareDashboard()
-      .then(({ dashboard }) => {
+    Promise.all([cloudflareDashboard(), cloudflareActivities()])
+      .then(([{ dashboard }, { activities }]) => {
         const panel = $("#cloud-dashboard-status");
         if (!panel) return;
+        const homeworkCount = $("[data-cloud-homework-count]");
+        if (homeworkCount) homeworkCount.textContent = String(activities.filter((activity) => activity.kind === "homework").length);
         panel.innerHTML = `<div class="panel-header"><h2>حالة لوحة المعلم السحابية</h2></div>
           <div class="stats-grid" style="padding:12px">
             <article class="stat-card"><strong>${dashboard.students}</strong><span>الطلاب</span></article>
@@ -214,6 +227,39 @@ function render() {
       .catch((error) => {
         const panel = $("#cloud-course-catalog");
         if (panel) panel.innerHTML = `<div class="empty-state">${escapeHTML(error.message || "تعذر تحميل الدورات.")}</div>`;
+      });
+  }
+  if (state.sessionActive && state.role === "teacher" && state.page === "homework") {
+    Promise.all([cloudflareActivities(), cloudflareClasses(), cloudflareStudents(), cloudflareLessons()])
+      .then(([activityResult, classResult, studentResult, lessonResult]) => {
+        const panel = $("#cloud-activities-page");
+        if (!panel) return;
+        const activities = activityResult.activities || [];
+        const classes = classResult.classes || [];
+        const students = studentResult.students || [];
+        const lessons = lessonResult.lessons || [];
+        panel.innerHTML = `<div class="panel-header"><h2>الواجبات السحابية</h2><span class="status open">${activities.filter((item) => item.kind === "homework").length} واجبات</span></div>${renderTeacherCloudActivityCards(activities)}`;
+        const classSelect = $("#cloud-activity-classes");
+        if (classSelect) {
+          classSelect.innerHTML = classes.map((item) =>
+            `<option value="${escapeHTML(item.id)}">${escapeHTML(item.name)}${item.active ? "" : " (معطّل)"}</option>`).join("")
+            || `<option disabled>أنشئ فصلًا أولًا</option>`;
+        }
+        const studentSelect = $("#cloud-activity-students");
+        if (studentSelect) {
+          studentSelect.innerHTML = students.map((student) =>
+            `<option value="${escapeHTML(student.id)}">${escapeHTML(student.name)}${student.active ? "" : " (معطّل)"}</option>`).join("")
+            || `<option disabled>لا يوجد طلاب سحابيون</option>`;
+        }
+        const lessonSelect = $("#cloud-activity-lesson");
+        if (lessonSelect) {
+          lessonSelect.innerHTML = `<option value="">دون درس</option>${lessons.map((lesson) =>
+            `<option value="${escapeHTML(lesson.id)}">${escapeHTML(lesson.name)}</option>`).join("")}`;
+        }
+      })
+      .catch((error) => {
+        const panel = $("#cloud-activities-page");
+        if (panel) panel.innerHTML = `<div class="empty-state">${escapeHTML(error.message || "تعذر تحميل الواجبات السحابية.")}</div>`;
       });
   }
   if (state.sessionActive && state.role === "student" && ["homework", "exams"].includes(state.page)) {
@@ -359,7 +405,7 @@ function render() {
         const students = studentResult.students || [];
         const classes = classResult.classes || [];
         const lessons = lessonResult.lessons || [];
-        const activities = activityResult.activities || [];
+        const activities = (activityResult.activities || []).filter((activity) => activity.kind !== "homework");
         const courses = courseResult.courses || [];
         const books = bookResult.books || [];
         const bookOptions = books.map((book) =>
@@ -770,20 +816,57 @@ async function viewCloudStudentActivity(id) {
 
 async function editCloudActivity(id) {
   try {
-    const [{ activities }, { lessons }] = await Promise.all([cloudflareActivities(), cloudflareLessons()]);
-    const activity = activities.find((item) => item.id === id);
+    const [activityResult, lessonResult, classResult, studentResult] = await Promise.all([
+      cloudflareActivity(id),
+      cloudflareLessons(),
+      cloudflareClasses(),
+      cloudflareStudents(),
+    ]);
+    const activity = activityResult.activity;
     if (!activity) throw new Error("النشاط غير موجود.");
-    const lessonOptions = (lessons || []).map((lesson) =>
+    const lessons = lessonResult.lessons || [];
+    const classes = classResult.classes || [];
+    const students = studentResult.students || [];
+    const classIds = activity.classIds || [];
+    const studentIds = activity.studentIds || [];
+    const lessonOptions = lessons.map((lesson) =>
       `<option value="${escapeHTML(lesson.id)}" ${lesson.id === activity.lesson_id ? "selected" : ""}>${escapeHTML(lesson.name)}</option>`).join("");
-    openModal("إعدادات النشاط", `<form><div class="field"><label>الدرس المرتبط</label><select name="lessonId"><option value="">دون درس</option>${lessonOptions}</select></div><div class="field"><label>حالة النشاط</label><select name="status"><option value="draft" ${activity.status === "draft" ? "selected" : ""}>مسودة</option><option value="published" ${activity.status === "published" ? "selected" : ""}>منشور / إعادة فتح</option><option value="scheduled" ${activity.status === "scheduled" ? "selected" : ""}>مجدول</option><option value="archived" ${activity.status === "archived" ? "selected" : ""}>مؤرشف / مغلق</option></select></div><div class="field"><label>موعد البدء</label><input name="startsAt" type="datetime-local" value="${cloudDateInput(activity.starts_at)}"></div><div class="field"><label>موعد التسليم / الإغلاق</label><input name="dueAt" type="datetime-local" value="${cloudDateInput(activity.due_at)}"></div><div class="field"><label>عدد المحاولات</label><input name="maxAttempts" type="number" min="1" max="20" value="${Number(activity.max_attempts || 1)}"></div><div class="field"><label><input name="allowLate" type="checkbox" ${activity.allow_late ? "checked" : ""}> السماح بالتسليم المتأخر</label></div><div class="field"><label><input name="showGrades" type="checkbox" ${activity.show_grades ? "checked" : ""}> إظهار الدرجات للطلاب بعد التصحيح</label></div><div class="field"><label><input name="showAnswers" type="checkbox" ${activity.show_answers ? "checked" : ""}> إظهار الإجابات الصحيحة للطلاب بعد التصحيح</label></div><div class="field"><label><input name="requireApproval" type="checkbox" ${activity.require_approval !== 0 ? "checked" : ""}> اعتماد النتيجة من المعلم قبل ظهورها للطالب</label></div><div class="field"><label><input name="allowResubmission" type="checkbox" ${activity.allow_resubmission !== 0 ? "checked" : ""}> السماح بإعادة التسليم حسب عدد المحاولات</label></div><div class="form-actions"><button class="button" type="submit">حفظ / إعادة فتح</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (data) => {
+    const classOptions = classes.map((item) =>
+      `<option value="${escapeHTML(item.id)}" ${classIds.includes(item.id) ? "selected" : ""}>${escapeHTML(item.name)}${item.active ? "" : " (معطّل)"}</option>`).join("");
+    const studentOptions = students.map((student) =>
+      `<option value="${escapeHTML(student.id)}" ${studentIds.includes(student.id) ? "selected" : ""}>${escapeHTML(student.name)}${student.active ? "" : " (معطّل)"}</option>`).join("");
+    const activityLabel = activity.kind === "exam" ? "الاختبار" : activity.kind === "homework" ? "الواجب" : "النشاط";
+    openModal(`تعديل ${activityLabel} سحابي`, `<form><div class="form-grid">
+      <div class="field"><label>اسم النشاط</label><input name="name" maxlength="120" value="${escapeHTML(activity.name)}" required></div>
+      <div class="field"><label>حالة النشر</label><select name="status"><option value="draft" ${activity.status === "draft" ? "selected" : ""}>مسودة</option><option value="published" ${activity.status === "published" ? "selected" : ""}>منشور / إعادة فتح</option><option value="scheduled" ${activity.status === "scheduled" ? "selected" : ""}>مجدول</option><option value="archived" ${activity.status === "archived" ? "selected" : ""}>مؤرشف / مغلق</option></select></div>
+      <div class="field"><label>موعد البدء</label><input name="startsAt" type="datetime-local" value="${cloudDateInput(activity.starts_at)}"></div>
+      <div class="field"><label>موعد التسليم / الإغلاق</label><input name="dueAt" type="datetime-local" value="${cloudDateInput(activity.due_at)}"></div>
+      <div class="field"><label>عدد المحاولات</label><input name="maxAttempts" type="number" min="1" max="20" value="${Number(activity.max_attempts || 1)}" required></div>
+      <div class="field"><label>الدرجة القصوى</label><input name="totalPoints" type="number" min="1" max="10000" value="${Number(activity.total_points || 100)}" required></div>
+      <div class="field"><label>الدرس المرتبط</label><select name="lessonId"><option value="">دون درس</option>${lessonOptions}</select></div>
+      <div class="field"><label>الفصول المستهدفة</label><select name="classIds" multiple size="4">${classOptions || `<option disabled>أنشئ فصلًا أولًا</option>`}</select></div>
+      <div class="field"><label>طلاب محددون (اختياري)</label><select name="studentIds" multiple size="4">${studentOptions || `<option disabled>لا يوجد طلاب سحابيون</option>`}</select><small>عند تحديد طلاب، يستهدفهم الواجب مباشرة؛ وإلا يستهدف جميع طلاب الفصول المحددة.</small></div>
+      <div class="field full"><label>التعليمات</label><textarea name="description" maxlength="5000">${escapeHTML(activity.description || "")}</textarea></div>
+      <div class="field"><label><input name="allowLate" type="checkbox" ${activity.allow_late ? "checked" : ""}> السماح بالتسليم المتأخر</label></div>
+      <div class="field"><label><input name="showGrades" type="checkbox" ${activity.show_grades ? "checked" : ""}> إظهار الدرجات للطلاب بعد التصحيح</label></div>
+      <div class="field"><label><input name="showAnswers" type="checkbox" ${activity.show_answers ? "checked" : ""}> إظهار الإجابات الصحيحة بعد التصحيح</label></div>
+      <div class="field"><label><input name="requireApproval" type="checkbox" ${activity.require_approval !== 0 ? "checked" : ""}> اعتماد النتيجة من المعلم قبل ظهورها</label></div>
+      <div class="field"><label><input name="allowResubmission" type="checkbox" ${activity.allow_resubmission !== 0 ? "checked" : ""}> السماح بإعادة التسليم</label></div>
+      <div class="form-actions"><button class="button" type="submit">حفظ التعديلات</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div>
+    </div></form>`, async (data) => {
       const toIso = (value) => value ? new Date(value).toISOString() : "";
       try {
         await cloudflareUpdateActivity(id, {
+          name: String(data.get("name") || "").trim(),
+          description: String(data.get("description") || "").trim(),
+          totalPoints: Number(data.get("totalPoints")),
           lessonId: String(data.get("lessonId") || ""),
           status: String(data.get("status")),
           startsAt: toIso(String(data.get("startsAt") || "")),
           dueAt: toIso(String(data.get("dueAt") || "")),
           maxAttempts: Number(data.get("maxAttempts")),
+          classIds: data.getAll("classIds").map(String),
+          studentIds: data.getAll("studentIds").map(String),
           allowLate: data.get("allowLate") === "on",
           showGrades: data.get("showGrades") === "on",
           showAnswers: data.get("showAnswers") === "on",
@@ -2250,16 +2333,28 @@ document.addEventListener("click", async (event) => {
       }
       break;
     }
-    case "new-task": newTaskModal(target.dataset.kind); break;
+    case "new-task":
+      if (target.dataset.kind !== "exam") {
+        notify("إنشاء الواجبات متاح من صفحة الواجبات السحابية.");
+        break;
+      }
+      newTaskModal("exam");
+      break;
     case "edit-task": {
-      const key = target.dataset.kind === "exam" ? "exams" : "homework";
-      newTaskModal(target.dataset.kind, state[key].find((item) => item.id === id));
+      if (target.dataset.kind !== "exam") {
+        notify("تعديل الواجبات متاح من صفحة الواجبات السحابية.");
+        break;
+      }
+      newTaskModal("exam", state.exams.find((item) => item.id === id));
       break;
     }
     case "duplicate-task": {
-      const key = target.dataset.kind === "exam" ? "exams" : "homework";
-      const task = state[key].find((item) => item.id === id);
-      if (task) newTaskModal(target.dataset.kind, task, true);
+      if (target.dataset.kind !== "exam") {
+        notify("نسخ الواجبات متاح من صفحة الواجبات السحابية.");
+        break;
+      }
+      const task = state.exams.find((item) => item.id === id);
+      if (task) newTaskModal("exam", task, true);
       break;
     }
     case "add-assignment-option": addAssignmentOption(); break;
@@ -2279,7 +2374,6 @@ document.addEventListener("click", async (event) => {
     case "start-task-recording": startTaskRecording(target); break;
     case "stop-task-recording": stopTaskRecording(); break;
     case "clear-task-recording": clearTaskRecording(target); break;
-    case "withdraw-task-response": withdrawTaskResponse(id); break;
     case "open-settings":
       state.page = "settings";
       state.settingsArea = target.dataset.area;
@@ -2521,8 +2615,11 @@ document.addEventListener("click", async (event) => {
       break;
     case "delete-task": deleteTask(target.dataset.kind, id); break;
     case "toggle-task-visibility": {
-      const key = target.dataset.kind === "exam" ? "exams" : "homework";
-      const task = state[key].find((item) => item.id === id);
+      if (target.dataset.kind !== "exam") {
+        notify("إدارة الواجبات متاحة من صفحة الواجبات السحابية.");
+        break;
+      }
+      const task = state.exams.find((item) => item.id === id);
       if (task) {
         task.hidden = !task.hidden;
         save(); render(); notify(task.hidden ? "تم إخفاء العنصر عن الطلاب." : "أصبح العنصر ظاهرًا للطلاب.");
@@ -2530,15 +2627,24 @@ document.addEventListener("click", async (event) => {
       break;
     }
     case "redo-task": {
-      const key = target.dataset.kind === "exam" ? "exams" : "homework";
-      const previous = state[key].find((item) => item.id === id);
+      if (target.dataset.kind !== "exam") {
+        notify("إعادة نشر الواجبات متاحة من صفحة الواجبات السحابية.");
+        break;
+      }
+      const previous = state.exams.find((item) => item.id === id);
       if (previous) {
-        state[key].unshift({ ...previous, id: `${target.dataset.kind}-${Date.now()}`, date: todayISO(), startAt: "", endAt: "", hidden: false });
+        state.exams.unshift({ ...previous, id: `exam-${Date.now()}`, date: todayISO(), startAt: "", endAt: "", hidden: false });
         save(); render(); notify("أُعيد نشر العنصر ضمن عناصر اليوم.");
       }
       break;
     }
-    case "solve-task": solveTaskModal((target.dataset.kind === "exam" ? state.exams : state.homework).find((item) => item.id === id), target.dataset.kind); break;
+    case "solve-task":
+      if (target.dataset.kind !== "exam") {
+        notify("حل الواجبات متاح من صفحة الواجبات السحابية.");
+        break;
+      }
+      solveTaskModal(state.exams.find((item) => item.id === id), "exam");
+      break;
     case "clear-history":
       if (window.confirm("حذف سجل التسليمات لهذا العنصر؟")) {
         state.completions[id] = []; delete state.submissions[id]; save(); render(); notify("تم حذف السجل.");

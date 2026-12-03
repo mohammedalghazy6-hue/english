@@ -671,28 +671,3 @@ function clearTaskRecording(target) {
   if (stop) stop.disabled = true;
 }
 
-function withdrawTaskResponse(taskId) {
-  const task = state.homework.find((item) => item.id === taskId);
-  const choice = getAssignmentTypeData(task, "اختيار من متعدد");
-  if (!task || !["poll", "survey"].includes(choice.mode) || !choice.allowWithdrawal) return;
-  const records = state.submissions[taskId] || [];
-  const removedCount = records.filter((record) => record.studentId === state.currentStudentId).length;
-  if (!removedCount) return;
-  const previousSubmissions = [...records];
-  const previousCompletions = [...(state.completions[taskId] || [])];
-  const attemptKey = `${state.currentStudentId}:${taskId}`;
-  const previousAttempts = state.attempts[attemptKey] || 0;
-  state.submissions[taskId] = records.filter((record) => record.studentId !== state.currentStudentId);
-  state.completions[taskId] = previousCompletions.filter((studentId) => studentId !== state.currentStudentId);
-  state.attempts[attemptKey] = Math.max(0, previousAttempts - removedCount);
-  if (!state.submissions[taskId].length) delete state.submissions[taskId];
-  if (!save()) {
-    state.submissions[taskId] = previousSubmissions;
-    state.completions[taskId] = previousCompletions;
-    state.attempts[attemptKey] = previousAttempts;
-    return;
-  }
-  if ($(".modal")) closeModal();
-  render();
-  notify("تم سحب المشاركة، ويمكنك الإجابة من جديد.");
-}

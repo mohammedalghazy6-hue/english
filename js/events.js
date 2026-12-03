@@ -882,6 +882,7 @@ document.addEventListener("submit", async (event) => {
           maxAttempts: Number(data.get("maxAttempts")),
           totalPoints: Number(data.get("totalPoints")),
           lessonId: String(data.get("lessonId") || ""),
+          allowLate: data.get("allowLate") === "on",
           showGrades: data.get("showGrades") === "on",
           showAnswers: data.get("showAnswers") === "on",
           classIds: data.getAll("classIds").map(String),

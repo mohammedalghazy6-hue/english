@@ -58,17 +58,17 @@ function studentSubmitted(task) {
 function renderHome() {
   const teacher = state.role === "teacher";
   const cloudStudent = state.sessionActive && !teacher;
-  const activeItems = cloudStudent ? [] : [...state.homework, ...state.exams].filter((item) => getTaskStatus(item) === "open" && !taskCompleted(item));
+  const activeItems = cloudStudent ? [] : state.exams.filter((item) => getTaskStatus(item) === "open" && !taskCompleted(item));
   const unread = state.notifications.filter((item) => !item.read).length;
   const student = currentStudent();
   const publishedLessons = cloudStudent ? [] : state.lessons.filter((lesson) => getLessonStatus(lesson) === "published");
   const homeLessons = teacher ? state.lessons : publishedLessons;
   const homeStats = teacher
-    ? [["users", state.students.length, "الطلاب"], ["book", publishedLessons.length, "الدروس المنشورة"], ["check", state.homework.length, "الواجبات"], ["quiz", state.exams.length, "الاختبارات"]]
+    ? [["users", state.students.length, "الطلاب"], ["book", publishedLessons.length, "الدروس المنشورة"], ["check", "—", "الواجبات السحابية"], ["quiz", state.exams.length, "الاختبارات"]]
     : [["book", publishedLessons.length, "الدروس المتاحة"], ["check", activeItems.length, "مهام اليوم"], ["chart", `${student ? averageScore(student.id) : 0}%`, "متوسط التقدم"], ["bell", unread, "إشعارات جديدة"]];
   const activity = cloudStudent ? "" : teacher
     ? state.notifications.slice(0, 4).map((item) => `<div class="activity-item"><span class="activity-mark">${iconSvg("check", 16)}</span><div><strong>${escapeHTML(item.text)}</strong><time>${escapeHTML(item.time)}</time></div></div>`).join("")
-    : [...state.homework, ...state.exams].filter((item) => getTaskStatus(item) === "open" && !taskCompleted(item)).slice(0, 4).map((item) => `<div class="activity-item"><span class="activity-mark">${iconSvg(item.id.startsWith("exam") ? "quiz" : "check", 16)}</span><div><strong>${escapeHTML(item.name)}</strong><p>${escapeHTML(item.id.startsWith("exam") ? "اختبار" : "واجب")} · ${formatDate(item.date)}</p></div></div>`).join("");
+    : state.exams.filter((item) => getTaskStatus(item) === "open" && !taskCompleted(item)).slice(0, 4).map((item) => `<div class="activity-item"><span class="activity-mark">${iconSvg("quiz", 16)}</span><div><strong>${escapeHTML(item.name)}</strong><p>اختبار · ${formatDate(item.date)}</p></div></div>`).join("");
   const lessons = homeLessons.slice(0, 3).map((lesson) => `
     <div class="activity-item"><span class="activity-mark">${iconSvg("book", 16)}</span><div><strong>${escapeHTML(lesson.name)}</strong><p>${escapeHTML(lesson.description || "درس متاح للتعلم")}</p></div><button class="text-link" data-action="view-lesson" data-id="${lesson.id}">عرض</button></div>`).join("");
   const cloudDashboard = teacher
@@ -86,7 +86,7 @@ function renderHome() {
       </div><div class="hero-mark"><img src="assets/شعار.png" alt="شعار منصة إتقان"></div>
     </section>
     ${cloudDashboard}
-    <section class="stats-grid">${homeStats.map(([icon, value, label], index) => `<article class="stat-card"><span class="stat-icon">${iconSvg(icon, 19)}</span><div><strong ${cloudStudent ? `data-cloud-stat="${index}"` : ""}>${cloudStudent ? "—" : value}</strong><span>${label}</span></div></article>`).join("")}</section>
+    <section class="stats-grid">${homeStats.map(([icon, value, label], index) => `<article class="stat-card"><span class="stat-icon">${iconSvg(icon, 19)}</span><div><strong ${cloudStudent ? `data-cloud-stat="${index}"` : teacher && index === 2 ? "data-cloud-homework-count" : ""}>${cloudStudent || teacher && index === 2 ? "—" : value}</strong><span>${label}</span></div></article>`).join("")}</section>
     ${homeContent}`;
 }
 
@@ -198,18 +198,14 @@ function renderTaskCard(task, kind, teacher = state.role === "teacher") {
   const remaining = Math.max(0, Number(task.maxAttempts || 1) - attempts);
   const completed = !teacher && taskCompleted(task);
   const submitted = !teacher && studentSubmitted(task);
-  const choice = task.assignment?.choice || {};
-  const canWithdraw = !teacher && ["poll", "survey"].includes(choice.mode) && choice.allowWithdrawal && submitted;
   const statusClass = task.hidden ? "closed" : completed ? "done" : submitted ? "open" : status;
   let action = "";
   if (teacher) {
     action = `${status === "closed" ? `<button class="button small secondary" data-action="redo-task" data-id="${task.id}" data-kind="${kind}">إعادة ${kind === "exam" ? "الاختبار" : "الواجب"}</button>` : ""}<button class="button small" data-action="edit-task" data-id="${task.id}" data-kind="${kind}">تعديل</button><button class="button small secondary" data-action="duplicate-task" data-id="${task.id}" data-kind="${kind}">نسخ</button><button class="button small ghost" data-action="toggle-task-visibility" data-id="${task.id}" data-kind="${kind}">${task.hidden ? "إظهار للطلاب" : "إخفاء عن الطلاب"}</button><button class="button small danger" data-action="delete-task" data-id="${task.id}" data-kind="${kind}">حذف</button>`;
-  } else if (completed && canWithdraw) {
-    action = `<button class="button small secondary" data-action="withdraw-task-response" data-id="${escapeHTML(task.id)}">سحب المشاركة</button>`;
   } else if (completed) {
     action = `<span class="status done">انتهت جميع المحاولات</span>`;
   } else if (status === "open" && remaining > 0) {
-    action = `<button class="button small" data-action="solve-task" data-id="${task.id}" data-kind="${kind}">${submitted ? "محاولة أخرى" : "ابدأ الحل"}</button>${canWithdraw ? `<button class="button small secondary" data-action="withdraw-task-response" data-id="${escapeHTML(task.id)}">سحب المشاركة</button>` : ""}`;
+    action = `<button class="button small" data-action="solve-task" data-id="${task.id}" data-kind="${kind}">${submitted ? "محاولة أخرى" : "ابدأ الحل"}</button>`;
   } else if (remaining === 0) {
     action = `<span class="status closed">انتهت المحاولات</span>`;
   }
@@ -225,20 +221,47 @@ function renderTaskCard(task, kind, teacher = state.role === "teacher") {
 
 function renderTasks(kind) {
   const isExam = kind === "exam";
-  const key = isExam ? "exams" : "homework";
   const cloudStudent = state.sessionActive && state.role === "student";
-  const items = cloudStudent ? [] : state.role === "teacher" ? state[key] : state[key].filter((item) => !item.hidden);
+  const items = isExam && !cloudStudent
+    ? state.role === "teacher" ? state.exams : state.exams.filter((item) => !item.hidden)
+    : [];
   const title = isExam ? "الاختبارات" : "الواجبات";
-  const addButton = state.role === "teacher" ? `<div class="heading-actions"><button class="button secondary" data-action="open-settings" data-area="${isExam ? "exams" : "assignments"}">${iconSvg("settings", 16)} الإعدادات الكاملة</button><button class="button" data-action="new-task" data-kind="${kind}">＋ إنشاء ${isExam ? "اختبار" : "واجب"} جديد</button></div>` : "";
-  if (state.role === "teacher") {
-    const filterKey = isExam ? "exams" : "homework";
+  if (!isExam && state.role === "teacher") {
+    return `${pageHeading(title, "أنشئ الواجبات السحابية وأدرها وتابع تسليمات الطلاب.")}
+      <section class="panel" style="margin-bottom:16px">
+        <div class="panel-header"><div><h2>إنشاء واجب سحابي</h2><p>سيُحفظ الواجب في قاعدة البيانات السحابية ويظهر للطلاب المستهدفين عند نشره.</p></div></div>
+        <form id="cloud-activity-form" class="form-grid">
+          <input type="hidden" name="kind" value="homework">
+          <div class="field"><label for="cloud-activity-name">اسم الواجب</label><input id="cloud-activity-name" name="name" required maxlength="120"></div>
+          <div class="field"><label for="cloud-activity-status">حالة النشر</label><select id="cloud-activity-status" name="status"><option value="published" selected>منشور</option><option value="draft">مسودة</option><option value="scheduled">مجدول</option></select></div>
+          <div class="field"><label for="cloud-activity-start">موعد البدء</label><input id="cloud-activity-start" name="startsAt" type="datetime-local"></div>
+          <div class="field"><label for="cloud-activity-due">موعد التسليم</label><input id="cloud-activity-due" name="dueAt" type="datetime-local"></div>
+          <div class="field"><label for="cloud-activity-attempts">عدد المحاولات</label><input id="cloud-activity-attempts" name="maxAttempts" type="number" min="1" max="20" value="1" required></div>
+          <div class="field"><label for="cloud-activity-points">الدرجة القصوى</label><input id="cloud-activity-points" name="totalPoints" type="number" min="1" max="10000" value="100" required></div>
+          <div class="field"><label for="cloud-activity-lesson">الدرس المرتبط</label><select id="cloud-activity-lesson" name="lessonId"><option value="">دون درس</option></select></div>
+          <div class="field"><label for="cloud-activity-classes">الفصول المستهدفة</label><select id="cloud-activity-classes" name="classIds" multiple size="4"><option disabled>جار تحميل الفصول…</option></select></div>
+          <div class="field"><label for="cloud-activity-students">طلاب محددون (اختياري)</label><select id="cloud-activity-students" name="studentIds" multiple size="4"><option disabled>جار تحميل الطلاب…</option></select><small>عند تحديد طلاب، يستهدفهم الواجب مباشرة؛ وإلا يستهدف جميع طلاب الفصول المحددة.</small></div>
+          <div class="field full"><label for="cloud-activity-description">التعليمات</label><textarea id="cloud-activity-description" name="description" maxlength="5000"></textarea></div>
+          <div class="field"><label><input name="allowLate" type="checkbox"> السماح بالتسليم المتأخر</label></div>
+          <div class="field"><label><input name="showGrades" type="checkbox"> إظهار الدرجات بعد التصحيح</label></div>
+          <div class="field"><label><input name="showAnswers" type="checkbox"> إظهار الإجابات الصحيحة بعد التصحيح</label></div>
+          <div class="field"><label><input name="requireApproval" type="checkbox" checked> اعتماد النتيجة من المعلم قبل ظهورها</label></div>
+          <div class="field"><label><input name="allowResubmission" type="checkbox" checked> السماح بإعادة التسليم</label></div>
+          <div class="field"><button class="button" type="submit">إنشاء الواجب</button></div>
+        </form>
+      </section>
+      <section class="panel" id="cloud-activities-page"><div class="empty-state">جار تحميل الواجبات السحابية…</div></section>`;
+  }
+  const addButton = state.role === "teacher" ? `<div class="heading-actions"><button class="button secondary" data-action="open-settings" data-area="exams">${iconSvg("settings", 16)} الإعدادات الكاملة</button><button class="button" data-action="new-task" data-kind="exam">＋ إنشاء اختبار جديد</button></div>` : "";
+  if (state.role === "teacher" && isExam) {
+    const filterKey = "exams";
     const filter = state.listFilters?.[filterKey] || "all";
     const filteredItems = items.filter((item) => filter === "all" || (filter === "hidden" ? item.hidden : !item.hidden && getTaskStatus(item) === filter));
     const totalSubmissions = items.reduce((total, item) => total + ((state.submissions[item.id] || []).length || (state.completions[item.id] || []).length), 0);
     const overview = `<section class="teacher-overview task-overview">
       <div class="overview-intro"><span class="overview-mark">${iconSvg(isExam ? "quiz" : "check", 21)}</span><div><strong>مساحة إدارة ${isExam ? "الاختبارات" : "الواجبات"}</strong><span>الإنشاء، النشر، المواعيد ومتابعة أعمال الطلاب.</span></div></div>
       <div class="overview-stats"><span><strong>${items.length}</strong>الإجمالي</span><span><strong>${items.filter((item) => !item.hidden && getTaskStatus(item) === "open").length}</strong>حالي</span><span><strong>${items.filter((item) => !item.hidden && getTaskStatus(item) === "upcoming").length}</strong>مجدول</span><span><strong>${totalSubmissions}</strong>تسليم</span></div>
-    </section>${renderInlineSettings(isExam ? "exams" : "assignments")}${renderPageFilters(filterKey, [
+    </section>${renderInlineSettings("exams")}${renderPageFilters(filterKey, [
       ["الكل", "all", items.length],
       ["الحالية", "open", items.filter((item) => !item.hidden && getTaskStatus(item) === "open").length],
       ["المجدولة", "upcoming", items.filter((item) => !item.hidden && getTaskStatus(item) === "upcoming").length],

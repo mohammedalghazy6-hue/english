@@ -7,8 +7,6 @@ function createDemoState() {
   const today = todayISO();
   const later = new Date();
   later.setDate(later.getDate() + 5);
-  const past = new Date();
-  past.setDate(past.getDate() - 3);
   const iso = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
   const students = [];
   const scores = {};
@@ -42,17 +40,13 @@ function createDemoState() {
       { id: "lesson-1", name: "التعريف باللغة العربية", description: "مدخل إلى جماليات اللغة العربية وأهميتها.", date: today, mode: "html", html: "<h1>التعريف باللغة العربية</h1><p>مرحبًا بك في هذا الدرس. تعرّف على مكانة اللغة العربية ومهارات استخدامها.</p>", bookName: "كتاب اللغة العربية", bookUrl: "", summaryName: "", summaryUrl: "" },
       { id: "lesson-2", name: "أساسيات قواعد اللغة", description: "مراجعة مبسطة لأهم القواعد والتراكيب.", date: iso(later), mode: "html", html: "<h1>أساسيات قواعد اللغة</h1><p>أهلًا بك في الدرس. تعرّف اليوم على الجملة الاسمية والجملة الفعلية.</p>", bookName: "", bookUrl: "", summaryName: "", summaryUrl: "" },
     ],
-    homework: [
-      { id: "homework-1", name: "تدريبات الجملة الاسمية", date: today, type: "اختيار من متعدد", content: "اختر الإجابة الصحيحة عن الجملة الاسمية.", maxAttempts: 3 },
-      { id: "homework-2", name: "تلخيص الدرس الأول", date: iso(later), type: "كتابة نص", content: "اكتب ملخصًا قصيرًا لأهم أفكار الدرس.", maxAttempts: 2 },
-      { id: "homework-3", name: "مراجعة المفردات", date: iso(past), type: "كتابة نص", content: "اكتب خمس مفردات جديدة تعلمتها.", maxAttempts: 1 },
-    ],
+    homework: [],
     exams: [
       { id: "exam-1", name: "اختبار الوحدة الأولى", date: today, type: "اختيار من متعدد", content: "أجب عن أسئلة الوحدة الأولى.", maxAttempts: 2 },
       { id: "exam-2", name: "اختبار قواعد اللغة", date: iso(later), type: "مزاوجة", content: "صِل المصطلح بالتعريف المناسب.", maxAttempts: 1 },
     ],
-    completions: { "homework-1": ["student-2"], "exam-1": ["student-3"] },
-    attempts: { "student-2:homework-1": 1, "student-3:exam-1": 2 },
+    completions: { "exam-1": ["student-3"] },
+    attempts: { "student-3:exam-1": 2 },
     submissions: {},
     questions: [
       { id: "question-1", prompt: "ما نوع الجملة التي تبدأ باسم؟", type: "اختيار من متعدد", answers: ["جملة اسمية", "جملة فعلية", "شبه جملة"], correct: "جملة اسمية", alternatives: "", explanation: "تبدأ الجملة الاسمية باسم.", references: "أساسيات قواعد اللغة" },
@@ -62,7 +56,6 @@ function createDemoState() {
     settings: Object.fromEntries(Object.values(SETTINGS_CATALOG).flat(2).map((item) => [item.key, item.value])),
     scores,
     notifications: [
-      { id: "notice-1", text: "أكمل عمر خالد واجب تدريبات الجملة الاسمية.", time: "اليوم", read: false },
       { id: "notice-2", text: "أنهت نورة محمد اختبار الوحدة الأولى.", time: "اليوم", read: false },
     ],
   };

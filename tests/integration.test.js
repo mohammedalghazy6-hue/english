@@ -48,6 +48,7 @@ let objectiveQuestionId = "";
 let manualActivityId = "";
 let manualQuestionId = "";
 let concurrentActivityId = "";
+let targetedActivityId = "";
 let objectiveSubmissionId = "";
 let manualSubmissionId = "";
 
@@ -533,6 +534,23 @@ test("local Worker integration QA", { timeout: 180_000 }, async (t) => {
       },
     });
     assert.equal(concurrentQuestion.response.status, 201);
+
+    const targeted = await api("/api/activities", {
+      method: "POST",
+      cookie: teacherCookie,
+      body: {
+        classIds: [classId],
+        studentIds: [carolId],
+        name: "QA directly targeted homework",
+        kind: "homework",
+        status: "published",
+      },
+    });
+    assert.equal(targeted.response.status, 201);
+    targetedActivityId = targeted.data.activity.id;
+    const targetedDetails = await api(`/api/activities/${encodeURIComponent(targetedActivityId)}`, { cookie: teacherCookie });
+    assert.deepEqual(targetedDetails.data.activity.classIds, [classId]);
+    assert.deepEqual(targetedDetails.data.activity.studentIds, [carolId]);
   });
 
   await t.test("student login, class scope, private media, and answer redaction", async () => {
@@ -646,6 +664,15 @@ test("local Worker integration QA", { timeout: 180_000 }, async (t) => {
 
     const unavailableActivity = await api(`/api/activities/${encodeURIComponent(objectiveActivityId)}`, { cookie: carolCookie });
     assert.equal(unavailableActivity.response.status, 404);
+
+    const carolActivities = await api("/api/activities", { cookie: carolCookie });
+    assert.ok(carolActivities.data.activities.some((item) => item.id === targetedActivityId));
+    const aliceActivities = await api("/api/activities", { cookie: aliceCookie });
+    assert.equal(aliceActivities.data.activities.some((item) => item.id === targetedActivityId), false);
+    const carolTargetedActivity = await api(`/api/activities/${encodeURIComponent(targetedActivityId)}`, { cookie: carolCookie });
+    assert.equal(carolTargetedActivity.response.status, 200);
+    const unavailableTargetedActivity = await api(`/api/activities/${encodeURIComponent(targetedActivityId)}`, { cookie: aliceCookie });
+    assert.equal(unavailableTargetedActivity.response.status, 404);
   });
 
   await t.test("submission, auto/manual grading, privacy, and duplicate retries", async () => {
@@ -943,5 +970,84 @@ test("local Worker integration QA", { timeout: 180_000 }, async (t) => {
       body: { studentId: aliceId },
     });
     assert.equal(forgottenRestore.response.status, 401, "forgetting an account must revoke its remembered cookie");
+  });
+
+  await t.test("legacy local content appears in the cloud student account", async () => {
+    const imported = await api("/api/migration/import", {
+      method: "POST",
+      cookie: teacherCookie,
+      body: {
+        state: {
+          students: [{ id: "legacy-student", name: "Legacy QA Student" }],
+          lessons: [{
+            id: "legacy-cloud-lesson",
+            name: "Legacy QA Lesson",
+            date: new Date().toISOString().slice(0, 10),
+            pages: [{ id: "legacy-cloud-page", title: "Imported page", pageType: "text", text: "Old lesson content" }],
+          }],
+          questions: [{
+            id: "legacy-cloud-question",
+            code: "MIGRATION-QA",
+            lessonId: "legacy-cloud-lesson",
+            prompt: "Choose the correct answer",
+            type: "اختيار من متعدد",
+            answers: ["Correct", "Incorrect"],
+            correct: "Correct",
+          }],
+          homework: [{
+            id: "legacy-cloud-homework",
+            name: "Legacy QA Homework",
+            date: new Date().toISOString().slice(0, 10),
+            type: "اختيار من متعدد",
+            assignment: {
+              choice: {
+                prompt: "Pick the migrated answer",
+                mode: "quiz",
+                options: [{ id: "legacy-choice-a", text: "Right" }, { id: "legacy-choice-b", text: "Wrong" }],
+                correctOptionIds: ["legacy-choice-a"],
+                multipleAnswers: false,
+              },
+            },
+          }],
+          exams: [{
+            id: "legacy-cloud-exam",
+            name: "Legacy QA Exam",
+            date: new Date().toISOString().slice(0, 10),
+            questionIds: ["legacy-cloud-question"],
+          }],
+        },
+      },
+    });
+    assert.equal(imported.response.status, 200);
+    assert.equal(imported.data.migrated.students, 1);
+    assert.equal(imported.data.migrated.lessons, 1);
+    assert.equal(imported.data.migrated.activities, 2);
+
+    const credential = imported.data.credentials.find((item) => item.name === "Legacy QA Student");
+    assert.ok(credential?.loginCode);
+    const studentLogin = await api("/api/auth/student/login", {
+      method: "POST",
+      body: { name: credential.name, code: credential.loginCode },
+    });
+    assert.equal(studentLogin.response.status, 200);
+    const importedStudentCookie = sessionCookie(studentLogin.response);
+
+    const studentLessons = await api("/api/lessons", { cookie: importedStudentCookie });
+    const importedLesson = studentLessons.data.lessons.find((item) => item.name === "Legacy QA Lesson");
+    assert.ok(importedLesson, "the imported lesson should be available to its new student account");
+    const lessonDetail = await api(`/api/lessons/${encodeURIComponent(importedLesson.id)}`, { cookie: importedStudentCookie });
+    assert.equal(lessonDetail.data.blocks.find((block) => block.type === "legacy_pages").pages[0].text, "Old lesson content");
+
+    const studentActivities = await api("/api/activities", { cookie: importedStudentCookie });
+    const importedExam = studentActivities.data.activities.find((item) => item.name === "Legacy QA Exam");
+    const importedHomework = studentActivities.data.activities.find((item) => item.name === "Legacy QA Homework");
+    assert.ok(importedExam, "the imported activity should be available to its new student account");
+    assert.ok(importedHomework, "the imported homework should be available to its new student account");
+    const examDetail = await api(`/api/activities/${encodeURIComponent(importedExam.id)}`, { cookie: importedStudentCookie });
+    assert.equal(examDetail.data.questions.length, 1, "selected legacy question should be linked to the imported exam");
+    assert.equal(examDetail.data.questions[0].options.length, 2);
+    const homeworkDetail = await api(`/api/activities/${encodeURIComponent(importedHomework.id)}`, { cookie: importedStudentCookie });
+    assert.equal(homeworkDetail.data.questions[0].prompt, "Pick the migrated answer");
+    assert.equal(homeworkDetail.data.questions[0].options.length, 2);
   });
 });

@@ -898,24 +898,73 @@ export default {
           if (!name) continue;
           const cloudId = randomId("lesson-");
           lessonMap.set(String(localLesson.id || ""), cloudId);
+          const rawDate = String(localLesson.publishAt || localLesson.date || "").trim();
+          const parsedDate = rawDate
+            ? Date.parse(rawDate.length === 10 ? `${rawDate}T00:00:00.000Z` : rawDate)
+            : Number.NaN;
+          const futureDate = Number.isFinite(parsedDate) && parsedDate > Date.now();
+          const lessonStatus = ["published", "draft", "scheduled", "archived"].includes(localLesson.status)
+            ? localLesson.status
+            : localLesson.hidden === true || localLesson.visibility === "draft"
+              ? "draft"
+              : futureDate ? "scheduled" : "published";
+          const publishAt = lessonStatus === "scheduled" && Number.isFinite(parsedDate)
+            ? new Date(parsedDate).toISOString()
+            : null;
+          if (lessonStatus === "scheduled" && !publishAt) {
+            return json({ error: `Lesson "${name}" needs a valid publication date` }, 400, cors);
+          }
           statements.push(env.DB.prepare(`
             INSERT INTO lessons (id, teacher_id, name, description, mode, status, publish_at)
-            VALUES (?, ?, ?, ?, 'html', 'published', ?)
+            VALUES (?, ?, ?, ?, 'html', ?, ?)
           `).bind(
             cloudId,
             session.user_id,
             name,
             String(localLesson.description || "").trim() || null,
-            String(localLesson.date || "").trim() || null,
+            lessonStatus,
+            publishAt,
           ));
-          if (typeof localLesson.html === "string" && localLesson.html.trim()) {
+
+          const legacyPages = Array.isArray(localLesson.pages) && localLesson.pages.length
+            ? localLesson.pages
+            : lessonContentParts(localLesson.html).map((html, index) => ({
+                id: `${localLesson.id || cloudId}-page-${index + 1}`,
+                title: `${name} — ${index + 1}`,
+                pageType: "html",
+                html,
+              }));
+          if (legacyPages.length > 100) return json({ error: `Lesson "${name}" has more than 100 pages` }, 413, cors);
+          if (legacyPages.some((page) => !page || typeof page !== "object" || Array.isArray(page))) {
+            return json({ error: `Lesson "${name}" contains an invalid page` }, 400, cors);
+          }
+          const pageData = JSON.stringify({
+            pages: legacyPages,
+            summary: localLesson.summary && typeof localLesson.summary === "object" ? localLesson.summary : {},
+            book: localLesson.book && typeof localLesson.book === "object" ? localLesson.book : {},
+          });
+          if (new TextEncoder().encode(pageData).byteLength > 10 * 1024 * 1024) {
+            return json({ error: `Lesson "${name}" is too large to import (10 MB limit)` }, 413, cors);
+          }
+          legacyPages.forEach((page, index) => {
+            const content = typeof page.html === "string" ? page.html : typeof page.text === "string"
+              ? `<p>${page.text.replace(/[&<>"]/g, (character) => ({
+                  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;",
+                })[character])}</p>`
+              : "";
+            if (!content.trim()) return;
             statements.push(env.DB.prepare(`
               INSERT INTO lesson_sections (id, lesson_id, title, content_html, sort_order)
-              VALUES (?, ?, ?, ?, 0)
-            `).bind(randomId("section-"), cloudId, name, localLesson.html));
-          }
+              VALUES (?, ?, ?, ?, ?)
+            `).bind(randomId("section-"), cloudId, String(page.title || `${name} — ${index + 1}`).slice(0, 200), content, index));
+          });
+          statements.push(env.DB.prepare(`
+            INSERT INTO lesson_blocks (id, lesson_id, block_type, content_json, sort_order)
+            VALUES (?, ?, 'legacy_pages', ?, 0)
+          `).bind(randomId("block-"), cloudId, pageData));
         }
 
+        const importedQuestions = new Map();
         for (const localQuestion of Array.from(state.questions || [])) {
           if (!localQuestion || typeof localQuestion !== "object") continue;
           const prompt = String(localQuestion.prompt || "").trim();
@@ -925,6 +974,7 @@ export default {
           let code = baseCode.slice(0, 32);
           if (code.length < 1) code = `Q-${crypto.randomUUID().slice(0, 8)}`;
           questionMap.set(String(localQuestion.id || ""), cloudId);
+          importedQuestions.set(String(localQuestion.id || ""), localQuestion);
           const type = localQuestion.type === "صح أو خطأ" ? "true_false"
             : localQuestion.type === "مزاوجة" ? "matching"
             : localQuestion.type === "كتابة جواب" || localQuestion.type === "كتابة نص" ? "written"
@@ -971,9 +1021,21 @@ export default {
           if (!name) continue;
           const cloudId = randomId("activity-");
           activityMap.set(String(localActivity.id || ""), cloudId);
+          const rawStart = String(localActivity.startAt || "").trim();
+          const rawDue = String(localActivity.endAt || localActivity.date || "").trim();
+          const startsAt = rawStart || null;
+          const dueAt = rawDue
+            ? rawDue.length === 10 ? `${rawDue}T23:59:59.999Z` : rawDue
+            : null;
+          const parsedStart = startsAt ? Date.parse(startsAt) : Number.NaN;
+          const activityStatus = localActivity.hidden === true || localActivity.visibility === "hidden"
+            ? "draft"
+            : Number.isFinite(parsedStart) && parsedStart > Date.now()
+              ? "scheduled"
+              : "published";
           statements.push(env.DB.prepare(`
-            INSERT INTO activities (id, teacher_id, lesson_id, name, kind, description, status, due_at, max_attempts, total_points)
-            VALUES (?, ?, ?, ?, ?, ?, 'published', ?, ?, 100)
+            INSERT INTO activities (id, teacher_id, lesson_id, name, kind, description, status, starts_at, due_at, max_attempts, total_points)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 100)
           `).bind(
             cloudId,
             session.user_id,
@@ -981,9 +1043,132 @@ export default {
             name,
             localActivity.kind,
             String(localActivity.content || "").trim() || null,
-            String(localActivity.endAt || localActivity.date || "").trim() || null,
+            activityStatus,
+            startsAt,
+            dueAt,
             Number.isInteger(localActivity.maxAttempts) && localActivity.maxAttempts > 0 ? localActivity.maxAttempts : 1,
           ));
+          const selectedQuestionIds = Array.isArray(localActivity.questionIds) ? localActivity.questionIds : [];
+          for (const [index, localQuestionId] of selectedQuestionIds.entries()) {
+            const localQuestion = importedQuestions.get(String(localQuestionId));
+            if (!localQuestion || !String(localQuestion.prompt || "").trim()) continue;
+            const type = localQuestion.type === "صح أو خطأ" ? "true_false"
+              : localQuestion.type === "مزاوجة" ? "matching"
+              : ["كتابة جواب", "كتابة نص"].includes(localQuestion.type) ? "written"
+              : "multiple_choice";
+            const questionId = randomId("question-");
+            statements.push(env.DB.prepare(`
+              INSERT INTO questions (
+                id, teacher_id, code, activity_id, lesson_id, prompt, type, points, correct_answer,
+                explanation, alternatives, source_references, sort_order
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+            `).bind(
+              questionId,
+              session.user_id,
+              `M-${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`,
+              cloudId,
+              lessonMap.get(String(localQuestion.lessonId || "")) || null,
+              String(localQuestion.prompt).trim(),
+              type,
+              String(localQuestion.correct || "").trim() || null,
+              String(localQuestion.explanation || "").trim() || null,
+              String(localQuestion.alternatives || "").trim() || null,
+              String(localQuestion.references || "").trim() || null,
+              index,
+            ));
+            (Array.isArray(localQuestion.answers) ? localQuestion.answers : []).forEach((answer, optionIndex) => {
+              const text = String(answer || "").trim();
+              if (!text) return;
+              statements.push(env.DB.prepare(`
+                INSERT INTO question_options (id, question_id, text, is_correct, sort_order)
+                VALUES (?, ?, ?, ?, ?)
+              `).bind(
+                randomId("option-"),
+                questionId,
+                text,
+                String(localQuestion.correct || "") === text ? 1 : 0,
+                optionIndex,
+              ));
+            });
+          }
+
+          const assignment = localActivity.assignment && typeof localActivity.assignment === "object"
+            ? localActivity.assignment
+            : {};
+          const choice = assignment.choice;
+          if (choice && typeof choice === "object" && String(choice.prompt || "").trim()) {
+            const options = Array.isArray(choice.options) ? choice.options.filter((option) => option && typeof option === "object") : [];
+            if (options.length >= 2 && options.length <= 10) {
+              const questionId = randomId("question-");
+              const correctOptionIds = new Set(Array.isArray(choice.correctOptionIds) ? choice.correctOptionIds.map(String) : []);
+              statements.push(env.DB.prepare(`
+                INSERT INTO questions (
+                  id, teacher_id, code, activity_id, lesson_id, prompt, type, points, explanation,
+                  allow_multiple, sort_order
+                ) VALUES (?, ?, ?, ?, ?, ?, 'multiple_choice', 1, ?, ?, ?)
+              `).bind(
+                questionId,
+                session.user_id,
+                `M-${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`,
+                cloudId,
+                lessonMap.get(String(localActivity.lessonId || "")) || null,
+                String(choice.prompt).trim(),
+                String(choice.explanation || "").trim() || null,
+                choice.multipleAnswers === true ? 1 : 0,
+                selectedQuestionIds.length,
+              ));
+              options.forEach((option, optionIndex) => {
+                const text = String(option.text || "").trim();
+                if (!text) return;
+                statements.push(env.DB.prepare(`
+                  INSERT INTO question_options (id, question_id, text, is_correct, sort_order)
+                  VALUES (?, ?, ?, ?, ?)
+                `).bind(
+                  randomId("option-"),
+                  questionId,
+                  text,
+                  correctOptionIds.has(String(option.id)) ? 1 : 0,
+                  optionIndex,
+                ));
+              });
+            }
+          }
+          const written = assignment.written;
+          if (written && typeof written === "object" && String(written.prompt || "").trim()) {
+            statements.push(env.DB.prepare(`
+              INSERT INTO questions (
+                id, teacher_id, code, activity_id, lesson_id, prompt, type, points,
+                correct_answer, alternatives, sort_order
+              ) VALUES (?, ?, ?, ?, ?, ?, 'written', 1, ?, ?, ?)
+            `).bind(
+              randomId("question-"),
+              session.user_id,
+              `M-${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`,
+              cloudId,
+              lessonMap.get(String(localActivity.lessonId || "")) || null,
+              String(written.prompt).trim(),
+              Array.isArray(written.answers) ? String(written.answers[0] || "").trim() || null : null,
+              Array.isArray(written.answers) ? written.answers.slice(1).map(String).join("\n") || null : null,
+              selectedQuestionIds.length + 1,
+            ));
+          }
+          for (const [legacyKey, questionType] of [["file", "file"], ["audio", "audio"]]) {
+            const responseConfig = assignment[legacyKey];
+            if (!responseConfig || typeof responseConfig !== "object") continue;
+            statements.push(env.DB.prepare(`
+              INSERT INTO questions (id, teacher_id, code, activity_id, lesson_id, prompt, type, points, sort_order)
+              VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+            `).bind(
+              randomId("question-"),
+              session.user_id,
+              `M-${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`,
+              cloudId,
+              lessonMap.get(String(localActivity.lessonId || "")) || null,
+              String(responseConfig.instructions || localActivity.name).trim(),
+              questionType,
+              selectedQuestionIds.length + 2,
+            ));
+          }
         }
 
         for (const [activityLocalId, submissions] of Object.entries(state.submissions || {})) {
@@ -2682,19 +2867,25 @@ export default {
                             a.max_attempts, a.total_points, a.allow_late, a.created_at
             FROM activities a
             JOIN students s ON s.id = ?
-            LEFT JOIN activity_classes ac ON ac.activity_id = a.id
-            LEFT JOIN classes c ON c.id = ac.class_id AND c.active = 1
-            LEFT JOIN class_students cs ON cs.class_id = ac.class_id AND cs.student_id = s.id
             WHERE a.teacher_id = s.teacher_id
               AND (
                 a.status = 'published'
                 OR (a.status = 'scheduled' AND a.starts_at IS NOT NULL AND a.starts_at <= ?)
               )
-              AND (ac.class_id IS NULL OR c.id IS NOT NULL)
-              AND (ac.activity_id IS NULL OR cs.student_id = s.id)
               AND (
-                NOT EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id)
-                OR EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id AND ast.student_id = s.id)
+                EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id AND ast.student_id = s.id)
+                OR (
+                  NOT EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id)
+                  AND (
+                    NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
+                    OR EXISTS (
+                      SELECT 1 FROM activity_classes ac
+                      JOIN classes c ON c.id = ac.class_id AND c.active = 1
+                      JOIN class_students cs ON cs.class_id = ac.class_id AND cs.student_id = s.id
+                      WHERE ac.activity_id = a.id
+                    )
+                  )
+                )
               )
             ORDER BY a.created_at DESC LIMIT ? OFFSET ?
           `).bind(session.user_id, now, limit, offset).all();
@@ -3566,7 +3757,7 @@ export default {
         const session = await getSession(env, request);
         if (!session) return json({ error: "Authentication required" }, 401, cors);
         const activityId = decodeURIComponent(url.pathname.slice("/api/activities/".length));
-        const activity = session.role === "teacher"
+        let activity = session.role === "teacher"
           ? await env.DB.prepare("SELECT * FROM activities WHERE id = ? AND teacher_id = ?").bind(activityId, session.user_id).first()
           : await env.DB.prepare(`
               SELECT a.* FROM activities a
@@ -3576,20 +3767,33 @@ export default {
                   OR (a.status = 'scheduled' AND a.starts_at IS NOT NULL AND a.starts_at <= ?)
                 )
                 AND (
-                  NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
-                  OR EXISTS (
-                    SELECT 1 FROM activity_classes ac
-                    JOIN classes c ON c.id = ac.class_id AND c.active = 1
-                    JOIN class_students cs ON cs.class_id = ac.class_id
-                    WHERE ac.activity_id = a.id AND cs.student_id = s.id
+                  EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id AND ast.student_id = s.id)
+                  OR (
+                    NOT EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id)
+                    AND (
+                      NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
+                      OR EXISTS (
+                        SELECT 1 FROM activity_classes ac
+                        JOIN classes c ON c.id = ac.class_id AND c.active = 1
+                        JOIN class_students cs ON cs.class_id = ac.class_id AND cs.student_id = s.id
+                        WHERE ac.activity_id = a.id
+                      )
+                    )
                   )
-                )
-                AND (
-                  NOT EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id)
-                  OR EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id AND ast.student_id = s.id)
                 )
             `).bind(session.user_id, activityId, new Date().toISOString()).first();
         if (!activity) return json({ error: "Activity not found" }, 404, cors);
+        if (session.role === "teacher") {
+          const [classRows, studentRows] = await Promise.all([
+            env.DB.prepare("SELECT class_id FROM activity_classes WHERE activity_id = ?").bind(activityId).all(),
+            env.DB.prepare("SELECT student_id FROM activity_students WHERE activity_id = ?").bind(activityId).all(),
+          ]);
+          activity = {
+            ...activity,
+            classIds: (classRows.results || []).map((row) => row.class_id),
+            studentIds: (studentRows.results || []).map((row) => row.student_id),
+          };
+        }
         const now = Date.now();
         if (session.role === "student"
           && ((activity.starts_at && now < Date.parse(activity.starts_at))
@@ -3710,17 +3914,19 @@ export default {
               OR (a.status = 'scheduled' AND a.starts_at IS NOT NULL AND a.starts_at <= ?)
             )
             AND (
-              NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
-              OR EXISTS (
-                SELECT 1 FROM activity_classes ac
-                JOIN classes c ON c.id = ac.class_id AND c.active = 1
-                JOIN class_students cs ON cs.class_id = ac.class_id
-                WHERE ac.activity_id = a.id AND cs.student_id = s.id
+              EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id AND ast.student_id = s.id)
+              OR (
+                NOT EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id)
+                AND (
+                  NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
+                  OR EXISTS (
+                    SELECT 1 FROM activity_classes ac
+                    JOIN classes c ON c.id = ac.class_id AND c.active = 1
+                    JOIN class_students cs ON cs.class_id = ac.class_id AND cs.student_id = s.id
+                    WHERE ac.activity_id = a.id
+                  )
+                )
               )
-            )
-            AND (
-              NOT EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id)
-              OR EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id AND ast.student_id = s.id)
             )
         `).bind(session.user_id, activityId, now.toISOString()).first();
         if (!activity) return json({ error: "Activity not found" }, 404, cors);
@@ -4059,17 +4265,19 @@ export default {
           WHERE a.id = ? AND a.kind = 'exam'
             AND (a.status = 'published' OR (a.status = 'scheduled' AND a.starts_at IS NOT NULL AND a.starts_at <= ?))
             AND (
-              NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
-              OR EXISTS (
-                SELECT 1 FROM activity_classes ac
-                JOIN classes c ON c.id = ac.class_id AND c.active = 1
-                JOIN class_students cs ON cs.class_id = ac.class_id
-                WHERE ac.activity_id = a.id AND cs.student_id = s.id
+              EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id AND ast.student_id = s.id)
+              OR (
+                NOT EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id)
+                AND (
+                  NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
+                  OR EXISTS (
+                    SELECT 1 FROM activity_classes ac
+                    JOIN classes c ON c.id = ac.class_id AND c.active = 1
+                    JOIN class_students cs ON cs.class_id = ac.class_id AND cs.student_id = s.id
+                    WHERE ac.activity_id = a.id
+                  )
+                )
               )
-            )
-            AND (
-              NOT EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id)
-              OR EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id AND ast.student_id = s.id)
             )
         `).bind(session.user_id, examId, now.toISOString()).first();
         if (!exam) return json({ error: "Exam not found or not available" }, 404, cors);
@@ -4308,17 +4516,19 @@ export default {
               OR (a.status = 'scheduled' AND a.starts_at IS NOT NULL AND a.starts_at <= ?)
             )
             AND (
-              NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
-              OR EXISTS (
-                SELECT 1 FROM activity_classes ac
-                JOIN classes c ON c.id = ac.class_id AND c.active = 1
-                JOIN class_students cs ON cs.class_id = ac.class_id
-                WHERE ac.activity_id = a.id AND cs.student_id = s.id
+              EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id AND ast.student_id = s.id)
+              OR (
+                NOT EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id)
+                AND (
+                  NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
+                  OR EXISTS (
+                    SELECT 1 FROM activity_classes ac
+                    JOIN classes c ON c.id = ac.class_id AND c.active = 1
+                    JOIN class_students cs ON cs.class_id = ac.class_id AND cs.student_id = s.id
+                    WHERE ac.activity_id = a.id
+                  )
+                )
               )
-            )
-            AND (
-              NOT EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id)
-              OR EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id AND ast.student_id = s.id)
             )
         `).bind(session.user_id, activityId, new Date().toISOString()).first();
         if (!activity) return json({ error: "Activity not found" }, 404, cors);
@@ -4559,18 +4769,25 @@ export default {
                 AND a.status IN ('published', 'scheduled')
                 AND a.due_at IS NOT NULL AND a.due_at < ?
                 AND (
-                  NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
-                  OR EXISTS (
-                    SELECT 1 FROM activity_classes ac
-                    JOIN class_students cs ON cs.class_id = ac.class_id
-                    WHERE ac.activity_id = a.id AND cs.student_id = ?
+                  EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id AND ast.student_id = st.id)
+                  OR (
+                    NOT EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id)
+                    AND (
+                      NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
+                      OR EXISTS (
+                        SELECT 1 FROM activity_classes ac
+                        JOIN classes c ON c.id = ac.class_id AND c.active = 1
+                        JOIN class_students cs ON cs.class_id = ac.class_id AND cs.student_id = st.id
+                        WHERE ac.activity_id = a.id
+                      )
+                    )
                   )
                 )
                 AND NOT EXISTS (
                   SELECT 1 FROM submissions s
                   WHERE s.activity_id = a.id AND s.student_id = ? AND s.status != 'draft'
                 )
-            `).bind(studentId, now, studentId, studentId).first(),
+            `).bind(studentId, now, studentId).first(),
             env.DB.prepare(`
               SELECT f.id, f.content, f.created_at, a.name AS activity_name
               FROM feedback f
@@ -4647,18 +4864,25 @@ export default {
               JOIN students st ON st.id = ?
               WHERE a.teacher_id = ? AND a.due_at IS NOT NULL AND a.due_at < ?
                 AND (
-                  NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
-                  OR EXISTS (
-                    SELECT 1 FROM activity_classes ac
-                    JOIN class_students cs ON cs.class_id = ac.class_id
-                    WHERE ac.activity_id = a.id AND cs.student_id = ?
+                  EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id AND ast.student_id = st.id)
+                  OR (
+                    NOT EXISTS (SELECT 1 FROM activity_students ast WHERE ast.activity_id = a.id)
+                    AND (
+                      NOT EXISTS (SELECT 1 FROM activity_classes ac WHERE ac.activity_id = a.id)
+                      OR EXISTS (
+                        SELECT 1 FROM activity_classes ac
+                        JOIN classes c ON c.id = ac.class_id AND c.active = 1
+                        JOIN class_students cs ON cs.class_id = ac.class_id AND cs.student_id = st.id
+                        WHERE ac.activity_id = a.id
+                      )
+                    )
                   )
                 )
                 AND NOT EXISTS (
                   SELECT 1 FROM submissions s
                   WHERE s.activity_id = a.id AND s.student_id = ? AND s.status != 'draft'
                 )
-            `).bind(requestedStudentId, session.user_id, now, requestedStudentId, requestedStudentId).first(),
+            `).bind(requestedStudentId, session.user_id, now, requestedStudentId).first(),
             env.DB.prepare(`
               SELECT f.id, f.content, f.private, f.created_at, a.name AS activity_name
               FROM feedback f JOIN submissions s ON s.id = f.submission_id

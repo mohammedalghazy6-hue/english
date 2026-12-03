@@ -186,6 +186,10 @@ function renameLessonModal(lesson) {
 }
 
 function newTaskModal(kind, task = null, duplicate = false) {
+  if (kind !== "exam") {
+    notify("إنشاء الواجبات وتعديلها متاحان من صفحة الواجبات السحابية.");
+    return;
+  }
   const isExam = kind === "exam";
   const editing = Boolean(task) && !duplicate;
   const today = todayISO();
@@ -275,6 +279,10 @@ function newTaskModal(kind, task = null, duplicate = false) {
 }
 
 function solveTaskModal(task, kind) {
+  if (kind !== "exam") {
+    notify("حل الواجبات متاح من صفحة الواجبات السحابية.");
+    return;
+  }
   if (!task) return;
   const attemptKey = `${state.currentStudentId}:${task.id}`;
   const attempts = state.attempts[attemptKey] || 0;
@@ -284,9 +292,8 @@ function solveTaskModal(task, kind) {
     return;
   }
   const questions = (task.questionIds || []).map((id) => state.questions.find((item) => item.id === id)).filter(Boolean);
-  const assignmentField = kind === "homework" ? assignmentTaskAnswerMarkup(task) : "";
-  const needsFile = !assignmentField && !questions.length && task.type === "رفع ملف";
-  const needsRecording = !assignmentField && task.type === "تسجيل صوت";
+  const needsFile = !questions.length && task.type === "رفع ملف";
+  const needsRecording = task.type === "تسجيل صوت";
   const questionFields = questions.map((question) => {
     const name = `answer-${question.id}`;
     if (question.type === "اختيار من متعدد" || question.type === "صح أو خطأ") {
@@ -294,22 +301,16 @@ function solveTaskModal(task, kind) {
     }
     return `<div class="field full"><label>${escapeHTML(question.prompt)}</label><textarea name="${escapeHTML(name)}" required></textarea></div>`;
   }).join("");
-  const field = assignmentField || (questions.length ? questionFields : needsFile || needsRecording
+  const field = questions.length ? questionFields : needsFile || needsRecording
     ? `<div class="field full"><label>${needsRecording ? "ملف التسجيل الصوتي" : "الإجابة المرفقة"}</label><input name="answerFile" type="file" ${needsRecording ? 'accept="audio/*"' : ""} required></div>`
-    : `<div class="field full"><label>إجابتك</label><textarea name="answer" required placeholder="${task.type === "اختيار من متعدد" ? "اكتب الخيار الذي اخترته" : task.type === "مزاوجة" ? "اكتب الإجابات المتزاوجة" : "اكتب إجابتك هنا"}"></textarea></div>`);
-  const choice = getAssignmentTypeData(task, "اختيار من متعدد");
-  const canWithdraw = kind === "homework" && ["poll", "survey"].includes(choice.mode) && choice.allowWithdrawal && currentStudentTaskSubmission(task);
+    : `<div class="field full"><label>إجابتك</label><textarea name="answer" required placeholder="${task.type === "اختيار من متعدد" ? "اكتب الخيار الذي اخترته" : task.type === "مزاوجة" ? "اكتب الإجابات المتزاوجة" : "اكتب إجابتك هنا"}"></textarea></div>`;
   resetTaskRecording();
   openModal(`حل: ${task.name}`, `<p class="card-description">${escapeHTML(task.content || "أجب عن النشاط ثم أرسل إجابتك.")}</p><p class="help-text">المحاولات المتبقية بعد الإرسال: ${remaining - 1}</p>
-    <form><div class="form-grid" style="margin-top:12px">${field}</div><div class="form-actions"><button class="button" type="submit">إرسال الحل</button>${canWithdraw ? `<button class="button secondary" type="button" data-action="withdraw-task-response" data-id="${escapeHTML(task.id)}">سحب المشاركة</button>` : ""}<button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (formData, form) => {
-    const taskResponse = kind === "homework" ? getTaskAssignmentResponse(task, formData, form) : null;
-    if (taskResponse?.retry || taskResponse?.invalid) return;
+    <form><div class="form-grid" style="margin-top:12px">${field}</div><div class="form-actions"><button class="button" type="submit">إرسال الحل</button><button class="button ghost" type="button" data-action="close-modal">إلغاء</button></div></form>`, async (formData) => {
     let fileUrl = "";
     const legacyFile = formData.get("answerFile");
-    const submittedFiles = taskResponse?.files
-      || (legacyFile?.size ? [legacyFile] : []);
-    const submittedAudio = taskResponse?.audio
-      || (needsRecording && legacyFile?.size ? legacyFile : null);
+    const submittedFiles = legacyFile?.size ? [legacyFile] : [];
+    const submittedAudio = needsRecording && legacyFile?.size ? legacyFile : null;
     const filesToSave = submittedAudio
       ? [submittedAudio]
       : submittedFiles;
@@ -338,22 +339,17 @@ function solveTaskModal(task, kind) {
     state.completions[task.id] = submissions;
     state.attempts[attemptKey] = attempts + 1;
     const records = previousRecords;
-    const answer = taskResponse?.answer || (questions.length
+    const answer = questions.length
       ? questions.map((question) => `${question.prompt}: ${formData.get(`answer-${question.id}`) || ""}`).join("\n")
-      : formData.get("answer")?.trim() || (legacyFile?.name ? `ملف مرفق: ${legacyFile.name}` : ""));
+      : formData.get("answer")?.trim() || (legacyFile?.name ? `ملف مرفق: ${legacyFile.name}` : "");
     records.push({
       studentId: state.currentStudentId, answer,
       fileName: savedFiles[0]?.name || "", fileUrl, files: savedFiles,
-      ...(taskResponse && Object.prototype.hasOwnProperty.call(taskResponse, "correct") ? { correct: taskResponse.correct } : {}),
-      ...(taskResponse?.mode ? { mode: taskResponse.mode } : {}),
-      ...(taskResponse?.responseOptionIds ? { responseOptionIds: taskResponse.responseOptionIds } : {}),
-      ...(taskResponse?.matchingAnswers ? { matchingAnswers: taskResponse.matchingAnswers } : {}),
-      ...(taskResponse?.correctAnswer ? { correctAnswer: taskResponse.correctAnswer } : {}),
       attempt: attempts + 1, date: todayISO(),
     });
     state.submissions[task.id] = records;
     const student = currentStudent();
-    state.notifications.unshift({ id: `notice-${Date.now()}`, text: `${student?.name || "طالب"} أكمل ${kind === "exam" ? "اختبار" : "واجب"} ${task.name}.`, time: "الآن", read: false });
+    state.notifications.unshift({ id: `notice-${Date.now()}`, text: `${student?.name || "طالب"} أكمل الاختبار ${task.name}.`, time: "الآن", read: false });
     if (!save()) {
       state.completions[task.id] = previousCompletions;
       state.submissions[task.id] = previousRecords;
@@ -557,6 +553,10 @@ async function deleteStudent(id) {
 }
 
 function deleteTask(kind, id) {
+  if (kind !== "exam") {
+    notify("تُدار الواجبات من صفحة الواجبات السحابية.");
+    return;
+  }
   const key = kind === "exam" ? "exams" : "homework";
   const task = state[key].find((item) => item.id === id);
   if (!task || !window.confirm(`حذف ${task.name}؟`)) return;

@@ -369,10 +369,10 @@ function renderSettings() {
       <div id="cloud-media-list" class="student-list" style="margin-top:12px"><span class="help-text">جار تحميل الوسائط…</span></div>
     </section>
     <section class="panel" style="margin-bottom:16px">
-      <div class="panel-header"><div><h2>واجبات واختبارات سحابية</h2><p>حدد النوع والمواعيد والفصول، ثم أضف الأسئلة وتابع التصحيح.</p></div></div>
+      <div class="panel-header"><div><h2>اختبارات وأنشطة سحابية</h2><p>أدر الاختبارات والاستطلاعات من الإعدادات. إنشاء الواجبات وتعديلها متاحان من صفحة الواجبات.</p></div></div>
       <form id="cloud-activity-form" class="form-grid">
         <div class="field"><label for="cloud-activity-name">اسم النشاط</label><input id="cloud-activity-name" name="name" required maxlength="120"></div>
-        <div class="field"><label for="cloud-activity-kind">النوع</label><select id="cloud-activity-kind" name="kind"><option value="homework">واجب</option><option value="exam">اختبار</option><option value="poll">استطلاع</option><option value="survey">استبيان</option></select></div>
+        <div class="field"><label for="cloud-activity-kind">النوع</label><select id="cloud-activity-kind" name="kind"><option value="exam">اختبار</option><option value="poll">استطلاع</option><option value="survey">استبيان</option></select></div>
         <div class="field"><label for="cloud-activity-status">النشر</label><select id="cloud-activity-status" name="status"><option value="draft">مسودة</option><option value="published">منشور</option><option value="scheduled">مجدول</option></select></div>
         <div class="field"><label for="cloud-activity-start">موعد البدء</label><input id="cloud-activity-start" name="startsAt" type="datetime-local"></div>
         <div class="field"><label for="cloud-activity-due">موعد التسليم / الإغلاق</label><input id="cloud-activity-due" name="dueAt" type="datetime-local"></div>
@@ -398,7 +398,7 @@ function renderSettings() {
           <button class="button small" data-action="sync-local-cloud">ترحيل إلى Cloudflare</button>
         </div>
       </div>
-      <p class="help-text">لا يُحذف localStorage عند الترحيل. عند إنشاء حسابات طلاب من سجلات لا تحتوي رموزًا، سيُنزّل ملف رموز يمكن تسليمه للطلاب مرة واحدة.</p>
+      <p class="help-text">ينقل الترحيل الدروس وصفحاتها والواجبات والاختبارات وأسئلتها من هذا الجهاز إلى السحابة دون حذف النسخة المحلية. بعد اكتماله، وزّع ملف رموز الدخول المُنزّل على الطلاب ليستخدموا حساباتهم السحابية.</p>
     </section>
     <section class="panel" style="margin-bottom:16px">
       <div class="panel-header">

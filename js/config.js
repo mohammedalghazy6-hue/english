@@ -81,7 +81,6 @@ const REPORT_CATEGORIES = [
 ];
 const SETTINGS_AREAS = [
   ["lessons", "إعدادات الدروس", "book"],
-  ["assignments", "إعدادات الواجبات", "check"],
   ["exams", "إعدادات الاختبارات", "quiz"],
   ["ai", "أدوات الذكاء الاصطناعي", "sparkle"],
 ];
