@@ -82,6 +82,15 @@ function randomId(prefix = "") {
   return prefix + crypto.randomUUID();
 }
 
+function isValidExternalHttpUrl(value) {
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
 function parsePagination(url, defaultLimit = 50) {
   const rawPage = Number(url.searchParams.get("page") || 1);
   const rawLimit = Number(url.searchParams.get("limit") || defaultLimit);
@@ -1424,17 +1433,21 @@ export default {
         const stage = String(body.stage || "").trim();
         const level = String(body.level || "").trim();
         const subject = String(body.subject || "").trim();
+        const bookUrl = String(body.bookUrl || "").trim();
+        const summaryPath = String(body.summaryPath || "").trim();
         const unitCount = body.unitCount === undefined ? 0 : Number(body.unitCount);
         const sortOrder = body.sortOrder === undefined ? 0 : Number(body.sortOrder);
         const status = ["draft", "published", "archived"].includes(body.status) ? body.status : "draft";
         if (!name || name.length > 120 || description.length > 2000) return json({ error: "Book name and description are required and within length limits" }, 400, cors);
+        if (bookUrl.length > 1000 || (bookUrl && !isValidExternalHttpUrl(bookUrl))) return json({ error: "Book URL must be a valid HTTP or HTTPS address" }, 400, cors);
+        if (summaryPath.length > 255 || (summaryPath && !/^\/api\/media\/[A-Za-z0-9._-]+$/.test(summaryPath))) return json({ error: "Book summary must reference an uploaded media file" }, 400, cors);
         if (!Number.isInteger(unitCount) || unitCount < 0 || unitCount > 100) return json({ error: "Unit count must be between 0 and 100" }, 400, cors);
         if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 10000) return json({ error: "Book order must be between 0 and 10000" }, 400, cors);
         const id = randomId("book-");
         await env.DB.prepare(`
-          INSERT INTO books (id, teacher_id, name, description, cover_path, unit_count, subject, stage, level, status, sort_order)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).bind(id, session.user_id, name, description || null, coverPath || null, unitCount, subject || null, stage || null, level || null, status, sortOrder).run();
+          INSERT INTO books (id, teacher_id, name, description, cover_path, unit_count, subject, stage, level, status, sort_order, book_url, summary_path)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).bind(id, session.user_id, name, description || null, coverPath || null, unitCount, subject || null, stage || null, level || null, status, sortOrder, bookUrl || null, summaryPath || null).run();
         return json({ ok: true, book: { id, name, status } }, 201, cors);
       }
 
@@ -1465,11 +1478,15 @@ export default {
           ["stage", "stage", (value) => String(value).trim() || null],
           ["level", "level", (value) => String(value).trim() || null],
           ["subject", "subject", (value) => String(value).trim() || null],
+          ["bookUrl", "book_url", (value) => String(value).trim() || null],
+          ["summaryPath", "summary_path", (value) => String(value).trim() || null],
         ]) {
           if (body[key] !== undefined) {
             const value = transform(body[key]);
             if (key === "name" && (!value || value.length > 120)) return json({ error: "Book name must contain 1 to 120 characters" }, 400, cors);
             if (key === "description" && value && value.length > 2000) return json({ error: "Book description is too long" }, 413, cors);
+            if (key === "bookUrl" && value && (value.length > 1000 || !isValidExternalHttpUrl(value))) return json({ error: "Book URL must be a valid HTTP or HTTPS address" }, 400, cors);
+            if (key === "summaryPath" && value && (value.length > 255 || !/^\/api\/media\/[A-Za-z0-9._-]+$/.test(value))) return json({ error: "Book summary must reference an uploaded media file" }, 400, cors);
             fields.push(`${column} = ?`); values.push(value);
           }
         }
@@ -1501,9 +1518,9 @@ export default {
         if (!book) return json({ error: "Book not found" }, 404, cors);
         const id = randomId("book-");
         await env.DB.prepare(`
-          INSERT INTO books (id, teacher_id, name, description, cover_path, unit_count, subject, stage, level, status, sort_order)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?)
-        `).bind(id, session.user_id, `${book.name} - نسخة`, book.description, book.cover_path, book.unit_count || 0, book.subject, book.stage, book.level, Number(book.sort_order || 0)).run();
+          INSERT INTO books (id, teacher_id, name, description, cover_path, unit_count, subject, stage, level, status, sort_order, book_url, summary_path)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)
+        `).bind(id, session.user_id, `${book.name} - نسخة`, book.description, book.cover_path, book.unit_count || 0, book.subject, book.stage, book.level, Number(book.sort_order || 0), book.book_url || null, book.summary_path || null).run();
         return json({ ok: true, book: { id, name: `${book.name} - نسخة`, status: "draft" } }, 201, cors);
       }
 
@@ -2164,7 +2181,7 @@ export default {
         } else {
           const now = new Date().toISOString();
           rows = await env.DB.prepare(`
-            SELECT l.id, l.course_id, l.name, l.description, l.mode, l.status, l.publish_at, l.sort_order, l.created_at, l.updated_at,
+            SELECT l.id, l.course_id, l.name, l.description, l.mode, l.status, l.publish_at, l.sort_order, l.cover_path, l.lesson_number, l.created_at, l.updated_at,
                    COALESCE(lp.progress_percent, 0) AS progress_percent, lp.status AS progress_status,
                    lp.last_page, lp.updated_at AS progress_updated_at
             FROM lessons l

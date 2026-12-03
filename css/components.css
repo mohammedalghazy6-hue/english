@@ -147,6 +147,39 @@
 .cloud-unit-cover { width: 72px; height: 96px; }
 .cloud-cover-thumbnail { width: 72px; height: 96px; }
 .cloud-book-admin-row > div:first-child { display: flex; align-items: center; gap: 10px; }
+.cloud-learning-map { padding: 20px; }
+.learning-map-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+.learning-map-toolbar > div:nth-child(2) { flex: 1; }
+.learning-map-toolbar h2 { margin: 3px 0; font-size: 19px; }
+.learning-map-toolbar p { margin: 0; color: var(--muted); font-size: 11px; }
+.learning-map-breadcrumb { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11px; }
+.learning-map-breadcrumb button { padding: 4px; }
+.learning-map-breadcrumb strong { color: var(--ink); }
+.learning-map-tier { color: var(--green); font-size: 10px; font-weight: 800; }
+.learning-map-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 15px; }
+.learning-map-card { overflow: hidden; background: white; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 4px 14px #153d6608; }
+.learning-map-card-cover { display: block; width: 100%; height: 190px; object-fit: cover; background: #f0f3f5; }
+.learning-map-cover-placeholder { display: grid; place-items: center; color: #769387; background: linear-gradient(145deg, #e3eee9, #f8f5e9); }
+.learning-map-card-body { display: grid; gap: 8px; padding: 13px; }
+.learning-map-card-body h3 { margin: 0; font-size: 14px; }
+.learning-map-card-body p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.65; }
+.learning-map-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.learning-map-actions .button { flex: 1 1 auto; }
+.learning-map-resources { display: flex; flex-wrap: wrap; gap: 10px; }
+.learning-map-resource { color: var(--green); font-size: 10px; font-weight: 700; text-decoration: underline; }
+.learning-map-selected-world { display: flex; align-items: center; gap: 12px; }
+.learning-map-selected-cover { width: 64px; height: 84px; border-radius: 7px; object-fit: cover; }
+.learning-map-selected-world .learning-map-cover-placeholder { flex: 0 0 auto; }
+.learning-map-selected-world > div:last-child { min-width: 0; }
+.learning-map-region .learning-map-card-cover { height: 155px; }
+.learning-map-toolbar > .learning-map-breadcrumb { align-self: flex-start; }
+.learning-map-stage { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; align-items: center; gap: 12px; margin-bottom: 10px; padding: 11px; background: white; border: 1px solid var(--line); border-radius: 12px; }
+.learning-map-stage-cover { display: block; width: 76px; height: 78px; object-fit: cover; background: #f0f3f5; border-radius: 8px; }
+.learning-map-stage-copy { min-width: 0; }
+.learning-map-stage-copy h3 { margin: 3px 0; font-size: 13px; }
+.learning-map-stage-copy p { margin: 0 0 5px; color: var(--muted); font-size: 10px; }
+.learning-map-stage-copy progress { width: min(260px, 100%); height: 6px; accent-color: var(--green); }
+.learning-map-stage .learning-map-actions { justify-content: flex-end; max-width: 430px; margin: 0; }
 .course-cover span { font-size: 28px; opacity: .8; }
 .course-info { padding: 15px; }
 .course-info h3 { margin: 0 0 5px; font-size: 14px; }
@@ -225,3 +258,12 @@
 .sidebar-scrim { display: none; }
 .demo-note { margin: 0 0 16px; padding: 10px 13px; color: #80621f; background: #fff8e6; border: 1px solid #f2e5bf; border-radius: 10px; font-size: 11px; line-height: 1.7; }
 .demo-note strong { margin-left: 4px; }
+
+@media (max-width: 760px) {
+  .learning-map-toolbar { align-items: flex-start; flex-wrap: wrap; }
+  .learning-map-toolbar > .learning-map-breadcrumb { flex: 1 0 100%; }
+  .learning-map-toolbar > .button { margin-inline-start: auto; }
+  .learning-map-stage { grid-template-columns: 58px minmax(0, 1fr); }
+  .learning-map-stage-cover { width: 58px; height: 64px; }
+  .learning-map-stage .learning-map-actions { grid-column: 1 / -1; max-width: none; justify-content: flex-start; }
+}

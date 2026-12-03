@@ -36,10 +36,7 @@ function createDemoState() {
     students,
     reportItems,
     reportMaxScores,
-    lessons: [
-      { id: "lesson-1", name: "التعريف باللغة العربية", description: "مدخل إلى جماليات اللغة العربية وأهميتها.", date: today, mode: "html", html: "<h1>التعريف باللغة العربية</h1><p>مرحبًا بك في هذا الدرس. تعرّف على مكانة اللغة العربية ومهارات استخدامها.</p>", bookName: "كتاب اللغة العربية", bookUrl: "", summaryName: "", summaryUrl: "" },
-      { id: "lesson-2", name: "أساسيات قواعد اللغة", description: "مراجعة مبسطة لأهم القواعد والتراكيب.", date: iso(later), mode: "html", html: "<h1>أساسيات قواعد اللغة</h1><p>أهلًا بك في الدرس. تعرّف اليوم على الجملة الاسمية والجملة الفعلية.</p>", bookName: "", bookUrl: "", summaryName: "", summaryUrl: "" },
-    ],
+    lessons: [],
     homework: [],
     exams: [
       { id: "exam-1", name: "اختبار الوحدة الأولى", date: today, type: "اختيار من متعدد", content: "أجب عن أسئلة الوحدة الأولى.", maxAttempts: 2 },

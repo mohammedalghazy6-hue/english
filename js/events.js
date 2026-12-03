@@ -803,7 +803,8 @@ document.addEventListener("submit", async (event) => {
           ],
           resources: parseCloudLessonResources(data.get("externalResources")),
         });
-        event.target.reset();
+        if (event.target.closest(".modal")) closeModal();
+        else event.target.reset();
         render();
         notify("تم إنشاء الدرس السحابي.");
       } catch (error) {
@@ -817,22 +818,44 @@ document.addEventListener("submit", async (event) => {
     event.preventDefault();
     const data = new FormData(event.target);
     const submit = async () => {
+      const uploadedMediaIds = [];
       try {
+        let summaryPath = String(data.get("summaryPath") || "");
+        let coverPath = String(data.get("coverPath") || "");
+        const enabledField = event.target.elements.namedItem("enabled");
+        const coverFile = data.get("coverFile");
+        const summaryFile = data.get("summaryFile");
+        if (coverFile?.size) {
+          const uploaded = await uploadOptionalBookFile(coverFile, `غلاف ${String(data.get("name") || "الكتاب")}`);
+          coverPath = uploaded.path;
+          uploadedMediaIds.push(uploaded.id);
+        }
+        if (summaryFile?.size) {
+          const uploaded = await uploadOptionalBookFile(summaryFile, `ملخص ${String(data.get("name") || "الكتاب")}`);
+          summaryPath = uploaded.path;
+          uploadedMediaIds.push(uploaded.id);
+        }
         await cloudflareCreateBook({
           name: String(data.get("name") || "").trim(),
           description: String(data.get("description") || "").trim(),
           subject: String(data.get("subject") || ""),
-          coverPath: String(data.get("coverPath") || ""),
+          coverPath,
           unitCount: Number(data.get("unitCount")),
           stage: String(data.get("stage") || ""),
           level: String(data.get("level") || ""),
-          status: String(data.get("status") || "draft"),
+          bookUrl: String(data.get("bookUrl") || ""),
+          summaryPath,
+          status: enabledField
+            ? data.get("enabled") === "on" ? "published" : "archived"
+            : String(data.get("status") || "draft"),
           sortOrder: Number(data.get("sortOrder")),
         });
-        event.target.reset();
+        if (event.target.closest(".modal")) closeModal();
+        else event.target.reset();
         render();
         notify("تم إنشاء الكتاب.");
       } catch (error) {
+        if (uploadedMediaIds.length) await cleanupUploadedCloudMedia(uploadedMediaIds);
         notify(error.message || "تعذر إنشاء الكتاب.");
       }
     };
@@ -856,7 +879,8 @@ document.addEventListener("submit", async (event) => {
           stage: String(data.get("stage") || ""),
           level: String(data.get("level") || ""),
         });
-        event.target.reset();
+        if (event.target.closest(".modal")) closeModal();
+        else event.target.reset();
         render();
         notify("تم إنشاء الوحدة التعليمية.");
       } catch (error) {

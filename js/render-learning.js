@@ -61,10 +61,10 @@ function renderHome() {
   const activeItems = cloudStudent ? [] : state.exams.filter((item) => getTaskStatus(item) === "open" && !taskCompleted(item));
   const unread = state.notifications.filter((item) => !item.read).length;
   const student = currentStudent();
-  const publishedLessons = cloudStudent ? [] : state.lessons.filter((lesson) => getLessonStatus(lesson) === "published");
-  const homeLessons = teacher ? state.lessons : publishedLessons;
+  const publishedLessons = cloudStudent || teacher ? [] : state.lessons.filter((lesson) => getLessonStatus(lesson) === "published");
+  const homeLessons = teacher ? [] : publishedLessons;
   const homeStats = teacher
-    ? [["users", state.students.length, "الطلاب"], ["book", publishedLessons.length, "الدروس المنشورة"], ["check", "—", "الواجبات السحابية"], ["quiz", state.exams.length, "الاختبارات"]]
+    ? [["users", state.students.length, "الطلاب"], ["book", "—", "الدروس المنشورة"], ["check", "—", "الواجبات السحابية"], ["quiz", state.exams.length, "الاختبارات"]]
     : [["book", publishedLessons.length, "الدروس المتاحة"], ["check", activeItems.length, "مهام اليوم"], ["chart", `${student ? averageScore(student.id) : 0}%`, "متوسط التقدم"], ["bell", unread, "إشعارات جديدة"]];
   const activity = cloudStudent ? "" : teacher
     ? state.notifications.slice(0, 4).map((item) => `<div class="activity-item"><span class="activity-mark">${iconSvg("check", 16)}</span><div><strong>${escapeHTML(item.text)}</strong><time>${escapeHTML(item.time)}</time></div></div>`).join("")
@@ -86,7 +86,7 @@ function renderHome() {
       </div><div class="hero-mark"><img src="assets/شعار.png" alt="شعار منصة إتقان"></div>
     </section>
     ${cloudDashboard}
-    <section class="stats-grid">${homeStats.map(([icon, value, label], index) => `<article class="stat-card"><span class="stat-icon">${iconSvg(icon, 19)}</span><div><strong ${cloudStudent ? `data-cloud-stat="${index}"` : teacher && index === 2 ? "data-cloud-homework-count" : ""}>${cloudStudent || teacher && index === 2 ? "—" : value}</strong><span>${label}</span></div></article>`).join("")}</section>
+    <section class="stats-grid">${homeStats.map(([icon, value, label], index) => `<article class="stat-card"><span class="stat-icon">${iconSvg(icon, 19)}</span><div><strong ${cloudStudent ? `data-cloud-stat="${index}"` : teacher && index === 1 ? "data-cloud-lessons-count" : teacher && index === 2 ? "data-cloud-homework-count" : ""}>${cloudStudent || teacher && (index === 1 || index === 2) ? "—" : value}</strong><span>${label}</span></div></article>`).join("")}</section>
     ${homeContent}`;
 }
 
@@ -127,28 +127,12 @@ function renderPageFilters(scope, options, selected) {
 
 function renderLessons() {
   const teacher = state.role === "teacher";
-  const cloudStudent = state.sessionActive && !teacher;
-  const visibleLessons = cloudStudent ? [] : teacher ? state.lessons : state.lessons.filter((lesson) => getLessonStatus(lesson) === "published");
-  const selectedFilter = state.listFilters?.lessons || "all";
-  const filtered = visibleLessons.filter((lesson) => selectedFilter === "all" || getLessonStatus(lesson) === selectedFilter);
-  const lessons = filtered.map(lessonCard).join("");
-  const action = teacher ? `<div class="heading-actions"><button class="button secondary" data-action="manage-lesson-fonts">إدارة الخطوط</button><button class="button secondary" data-action="paste-lesson" ${hasLessonClipboard() ? "" : "disabled"}>لصق الدرس</button><button class="button secondary" data-page="settings">إدارة الكتب والوحدات السحابية</button><button class="button" data-action="new-lesson">＋ إنشاء درس محلي</button></div>` : "";
-  const counts = [
-    ["الكل", "all", visibleLessons.length],
-    ["منشور", "published", visibleLessons.filter((item) => getLessonStatus(item) === "published").length],
-    ["مجدول", "upcoming", visibleLessons.filter((item) => getLessonStatus(item) === "upcoming").length],
-    ["مخفي", "hidden", visibleLessons.filter((item) => getLessonStatus(item) === "hidden").length],
-  ];
-  const studentCloudLessons = cloudStudent
-    ? `<section class="panel" id="cloud-lessons-page"><div class="empty-state">جارٍ تحميل دروسك…</div></section>`
-    : teacher
-      ? `<section class="panel" id="cloud-lessons-page"><div class="empty-state">جارٍ تحميل الكتب والوحدات والدروس السحابية…</div></section>
-        <section class="panel" style="margin-top:16px"><div class="panel-header"><div><h2>الدروس القديمة المحفوظة على هذا الجهاز</h2><p>زامنها مرة واحدة لتظهر للطلاب؛ أعد المزامنة بعد تعديل محتواها.</p></div><button class="button small secondary" data-action="sync-local-lessons">مزامنة الدروس للطلاب</button></div><div class="card-list lesson-list">${lessons || `<div class="empty-state"><strong>لا توجد دروس محلية</strong>ستظهر الدروس القديمة هنا.</div>`}</div></section>`
-      : `<div class="card-list lesson-list">${lessons || `<div class="empty-state"><strong>لا توجد دروس في هذا القسم</strong>ستظهر الدروس الجديدة هنا.</div>`}</div>`;
-  return `${demoNote()}${pageHeading("الدروس", teacher ? "إدارة المحتوى والمقرر وحالة النشر." : "تصفّح الدروس المنشورة المتاحة لفصولك.", action)}
-    ${teacher ? `<section class="teacher-overview lesson-overview"><div class="overview-intro"><span class="overview-mark">${iconSvg("book", 21)}</span><div><strong>مساحة إدارة الدروس</strong><span>تابع حالة النشر ومحتوى دروس طلابك.</span></div></div><div class="overview-stats"><span><strong>${state.lessons.length}</strong>إجمالي الدروس</span><span><strong>${counts[1][2]}</strong>منشورة</span><span><strong>${counts[2][2]}</strong>مجدولة</span></div></section>
-      ${renderInlineSettings("lessons")}${renderPageFilters("lessons", counts, selectedFilter)}` : ""}
-    ${studentCloudLessons}`;
+  return `${pageHeading("الدروس", teacher
+      ? "تنقّل في الخريطة التعليمية: الكتاب عالم، والوحدة منطقة، والدرس مرحلة."
+      : "ابدأ من عالم الكتاب، ثم استكشف وحداته ودروسه المنشورة.")}
+    <section class="panel cloud-learning-map" id="cloud-lessons-page">
+      <div class="empty-state">جارٍ تحميل الخريطة التعليمية السحابية…</div>
+    </section>`;
 }
 
 function renderTaskAssignmentSummary(task, teacher) {

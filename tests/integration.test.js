@@ -338,7 +338,13 @@ test("local Worker integration QA", { timeout: 180_000 }, async (t) => {
     const book = await api("/api/books", {
       method: "POST",
       cookie: teacherCookie,
-      body: { name: "QA textbook", status: "published", subject: "English" },
+      body: {
+        name: "QA textbook",
+        status: "published",
+        subject: "English",
+        bookUrl: "https://example.com/qa-textbook",
+        summaryPath: `/api/media/${publicMediaId}`,
+      },
     });
     assert.equal(book.response.status, 201);
     bookId = book.data.book.id;
@@ -616,7 +622,10 @@ test("local Worker integration QA", { timeout: 180_000 }, async (t) => {
     const aliceLessons = await api("/api/lessons", { cookie: aliceCookie });
     assert.ok(aliceLessons.data.lessons.some((item) => item.id === lessonId));
     const aliceBooks = await api("/api/books", { cookie: aliceCookie });
-    assert.ok(aliceBooks.data.books.some((item) => item.id === bookId));
+    const aliceBook = aliceBooks.data.books.find((item) => item.id === bookId);
+    assert.ok(aliceBook);
+    assert.equal(aliceBook.book_url, "https://example.com/qa-textbook");
+    assert.equal(aliceBook.summary_path, `/api/media/${publicMediaId}`);
     const aliceCourses = await api("/api/courses", { cookie: aliceCookie });
     assert.ok(aliceCourses.data.courses.some((item) => item.id === courseId));
     const aliceLegacyLesson = await api(`/api/lessons/${encodeURIComponent(legacyLessonId)}`, { cookie: aliceCookie });
